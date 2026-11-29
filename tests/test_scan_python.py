@@ -126,5 +126,56 @@ def refund_charge(charge_id, amount_cents):
         self.assertNotIn("Scanner is free forever", out)
 
 
+# ---------------------------------------------------------------------------
+# Verb domains: monorepo layout segments are skipped
+# ---------------------------------------------------------------------------
+
+class TestVerbDomains(unittest.TestCase):
+    def test_monorepo_segments_skipped(self):
+        from pathlib import Path
+        assert "packages" in cli._SKIP_DIRS
+        assert "apps" in cli._SKIP_DIRS
+        # A monorepo path yields the module segment, not the layout root.
+        assert cli._infer_domain(Path(
+            "packages/core/storage-js/src/lib/common/fetch.ts"),
+            "") == "storage_js"
+        # Every layout segment is skipped no matter how deep the nesting.
+        assert cli._infer_domain(Path(
+            "packages/core/storage-js/src/packages/StorageFileApi.ts"),
+            "") == "storage_js"
+        # The segment under apps/ names the app; hyphens become underscores.
+        assert cli.infer_verb(Path("apps/web-app/src/lib/createClient.ts"),
+                              "create_client", "", "http") == "web_app.create"
+
+    def test_non_monorepo_domains_unchanged(self):
+        from pathlib import Path
+        cases = [
+            ("orders/refunds.py", "orders"),
+            ("payments/refunds.service.ts", "payments"),
+            ("storage/files.js", "storage"),
+            # files at the repo root have no parent segment: the
+            # non-skipped stem fallback still decides
+            ("http.ts", "http"),
+            ("refund.py", "refund"),
+            # libs/modules/workspaces are domains, not layout
+            ("libs/auth/check.py", "libs"),
+            ("modules/billing/sync.py", "modules"),
+            ("workspaces/admin/api.py", "workspaces"),
+        ]
+        for rel, domain in cases:
+            assert cli._infer_domain(Path(rel), "") == domain, rel
+
+    def test_fallbacks_unchanged_when_no_segment_survives(self):
+        from pathlib import Path
+        # stem wins when every parent segment is layout
+        assert cli._infer_domain(Path("packages/test.py"), "") == "test"
+        # class name wins over an uninformative stem ("service" is
+        # stripped from the class name, as today)
+        assert cli._infer_domain(Path("packages/main.py"),
+                                 "RefundsService") == "refunds"
+        # last resort stays "app"
+        assert cli._infer_domain(Path("packages/core/main.py"), "") == "app"
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
