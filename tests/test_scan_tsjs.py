@@ -113,8 +113,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 9  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 18 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 10  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 19 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
@@ -125,6 +125,27 @@ class FixtureRulesTest(unittest.TestCase):
                   "rest.create", "rest.update", "rest.delete"):
             self.assertEqual(verbs.get(v), "require_grant", v)
         self.assertIn("nothing to instrument (ts/js findings are scan-only", out)
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_monorepo_fixture_verbs_name_the_module(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = _copy_fixtures(pathlib.Path(td) / "repo")
+            policy = pathlib.Path(td) / "p.json"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = cli.scan_cmd(_args(root, policy))
+            out = buf.getvalue()
+            verbs = __import__("json").loads(policy.read_text())
+        self.assertEqual(code, 0)
+        self.assertIn("    packages/core/storage-js/src/deleteObject.ts:5 "
+                      "[http] fetch-write removeObject(): "
+                      "fetch(`/object/${path}`, { method: \"DELETE\" })", out)
+        # the domain is the module (hyphens normalized to underscores,
+        # as today), never the workspace container
+        self.assertEqual(verbs.get("storage_js.delete"), "require_grant")
+        self.assertNotIn("packages.delete", verbs)
+        self.assertFalse(any(v.startswith(("packages.", "apps."))
+                             for v in verbs), verbs)
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_verdict_qualified_when_tsjs_sites_exist(self):

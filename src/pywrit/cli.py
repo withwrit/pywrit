@@ -255,7 +255,10 @@ def _tier_for(site_kind, verb):
 
 _SKIP_DIRS = {"src", "app", "lib", "api", "v1", "v2", "server", "services",
               "models", "routes", "handlers", "controllers", "actions",
-              "core", "common", "utils", "util", "pkg", "internal"}
+              "core", "common", "utils", "util", "pkg", "internal",
+              # Monorepo workspace containers: the domain is the module
+              # segment under them, never the layout name itself.
+              "packages", "apps"}
 _SKIP_FILES = {"__init__", "__main__", "main", "app", "index", "conftest",
                "setup"}
 _SKIP_DIR_NAMES = {".git", ".hg", ".svn", "__pycache__", ".venv", "venv",
@@ -540,6 +543,12 @@ def _infer_action(func_name, kind):
 
 
 def _infer_domain(rel_path, cls_name):
+    # First path segment that names a module, not layout. "packages" and
+    # "apps" are monorepo workspace containers (a `packages/<module>/` or
+    # `apps/<app>/` root holding the real code), so they are skipped here;
+    # "libs", "modules", and "workspaces" are not skipped on purpose: a
+    # directory literally named `modules` holding product modules, or a
+    # `libs/` package that ships code, is a domain, not layout.
     parts = [p for p in rel_path.parts[:-1]
              if p not in _SKIP_DIRS and not p.startswith((".", "_"))]
     if parts:
