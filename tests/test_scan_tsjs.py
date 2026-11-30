@@ -87,7 +87,8 @@ class FixtureRulesTest(unittest.TestCase):
 
     def test_every_rule_has_a_fixture(self):
         covered = {r for (_f, _l, r) in _expected()}
-        self.assertEqual(covered, {r[0] for r in cli._TSJS_RULES})
+        self.assertEqual(covered, {r[0] for r in cli._TSJS_RULES} |
+                         {cli._TSJS_BUILDER_WRITE[0]})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_negative_reads_not_flagged(self):
@@ -113,8 +114,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 10  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 19 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 11  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 23 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
@@ -122,7 +123,8 @@ class FixtureRulesTest(unittest.TestCase):
                       "{ method: \"POST\", body: JSON.stringify(body) })", out)
         for v in ("payments.refund", "payments.record", "payments.export",
                   "storage.save", "storage.create", "http.create", "legacy.write",
-                  "rest.create", "rest.update", "rest.delete"):
+                  "rest.create", "rest.update", "rest.delete",
+                  "postgrest.create", "postgrest.update", "postgrest.delete"):
             self.assertEqual(verbs.get(v), "require_grant", v)
         self.assertIn("nothing to instrument (ts/js findings are scan-only", out)
 

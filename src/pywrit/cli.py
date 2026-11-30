@@ -978,6 +978,72 @@ _TSJS_HTTP_HINTS = "|".join(sorted(_HTTP_HINTS | {"httpclient", "$http",
                                                   "request", "agent"}))
 _TSJS_HTTP_VERBS = "post|put|patch|delete|del"
 
+# Builder-method writes (postgrest-js shape): a method named insert /
+# upsert / update / delete whose body sets a write HTTP method literal
+# on a `method` variable or property. The returned builder carries that
+# method into the shared fetch (method: this.method), so the call holds
+# no literal and the call-site rules never see it; the definition is the
+# write site. Node-based, so JSDoc examples never fire.
+_TSJS_BUILDER_WRITE_NAMES = {"insert", "upsert", "update", "delete"}
+
+
+def _tsjs_builder_write_method(node, f):
+    """The write HTTP method literal this method definition sets on a
+    `method` variable or property, or None. The postgrest-js shape is
+    `const method = 'POST'` (a variable declarator); `this.method =
+    'POST'` and `config.method = 'POST'` (assignments) count too. A
+    non-literal value (`head ? 'HEAD' : 'GET'`) is not a literal, so
+    `select` stays silent. Nested function bodies are not walked: their
+    assignments belong to someone else's method."""
+    body = node.child_by_field_name("body")
+    if body is None:
+        return None
+    stack = [body]
+    while stack:
+        n = stack.pop()
+        if n.type in _TSJS_FUNC_TYPES:
+            continue  # nested function bodies are someone else's writes
+        if n.type == "variable_declarator":
+            name = n.child_by_field_name("name")
+            value = n.child_by_field_name("value")
+            if name is not None and f.text(name) == "method":
+                lit = f.literal(value)
+                if lit is not None and lit.lower() in \
+                        _TSJS_WRITE_METHODS:
+                    return lit
+        elif n.type == "assignment_expression":
+            left, right = (n.child_by_field_name("left"),
+                           n.child_by_field_name("right"))
+            if left is not None:
+                target = left
+                if target.type == "member_expression":
+                    target = target.child_by_field_name("property")
+                if target is not None and f.text(target) == "method":
+                    lit = f.literal(right)
+                    if lit is not None and lit.lower() in \
+                            _TSJS_WRITE_METHODS:
+                        return lit
+        stack.extend(n.children)
+    return None
+
+
+# (rule id, kind, callee patterns, condition). First match wins.
+# Patterns are dotted callee chains (after import aliasing and dropping a
+# leading `this`): `a|b` alternatives, `*` one segment, `**` any segments.
+# Conditions: None, "method" (a literal write method in an options object
+# or as a leading string arg), "sql" (first arg is a literal SQL write).
+#
+# Builder-method writes are a parallel corpus, not a pattern here: a
+# method definition named insert / upsert / update / delete whose body
+# sets a write HTTP method literal on a `method` variable or property
+# is a `builder-write` site at the definition line, kind "http"
+# (_tsjs_scan_source raises it from method_definition nodes). The
+# negatives fall out of the two signals: select / filter methods (eq,
+# order, ...) never match the name set, a GET/HEAD literal is not a
+# write method, and a same-named method with no write-method assignment
+# sets no signal.
+_TSJS_BUILDER_WRITE = ("builder-write", "http")
+
 # (rule id, kind, callee patterns, condition). First match wins.
 # Patterns are dotted callee chains (after import aliasing and dropping a
 # leading `this`): `a|b` alternatives, `*` one segment, `**` any segments.
@@ -986,6 +1052,17 @@ _TSJS_HTTP_VERBS = "post|put|patch|delete|del"
 # "resource_write" (generated REST resource method: the enclosing
 # create/update/patch/remove-style method routes a request that carries an
 # explicit write HTTP method; reads never match).
+#
+# Builder-method writes are a parallel corpus, not a pattern here: a
+# method definition named insert / upsert / update / delete whose body
+# sets a write HTTP method literal on a `method` variable or property
+# is a `builder-write` site at the definition line, kind "http"
+# (_tsjs_scan_source raises it from method_definition nodes). The
+# negatives fall out of the two signals: select / filter methods (eq,
+# order, ...) never match the name set, a GET/HEAD literal is not a
+# write method, and a same-named method with no write-method assignment
+# sets no signal.
+_TSJS_BUILDER_WRITE = ("builder-write", "http")
 _TSJS_RULES = (
     ("child-process", "exec",
      ("child_process.exec|execSync|execFile|execFileSync|spawn|spawnSync|"
@@ -1363,6 +1440,7 @@ def _tsjs_scan_source(src, filename, parser):
     f = _TsjsFile(src)
     tree = parser.parse(src)
     aliases, calls, gated = {}, [], set()
+    builder = []
     stack = [(tree.root_node, ("", 0), "")]
     while stack:
         node, fkey, cls = stack.pop()
@@ -1371,6 +1449,14 @@ def _tsjs_scan_source(src, filename, parser):
             name = _tsjs_func_name(node, f)
             if name:
                 fkey = (name, node.start_point[0] + 1)
+            if t == "method_definition" and name in \
+                    _TSJS_BUILDER_WRITE_NAMES and \
+                    _tsjs_builder_write_method(node, f) is not None:
+                snippet = " ".join(f.text(node).split())[:100]
+                builder.append((_WriteSite(filename, name, cls,
+                                           node.start_point[0] + 1,
+                                           _TSJS_BUILDER_WRITE[1], snippet),
+                                _TSJS_BUILDER_WRITE[0], fkey))
         elif t in _TSJS_CLASS_TYPES:
             n = node.child_by_field_name("name")
             cls = f.text(n) if n is not None else cls
@@ -1401,6 +1487,7 @@ def _tsjs_scan_source(src, filename, parser):
             sites.append((_WriteSite(filename, fkey[0], cls,
                                      node.start_point[0] + 1, hit[1], snippet),
                           hit[0], fkey))
+    sites.extend(builder)
     return sites, gated
 
 

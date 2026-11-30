@@ -3,7 +3,7 @@
 Writ is a policy gate and audit log for AI agent writes. This Cursor Plugin
 packages the Writ MCP server and a rule that tells the agent to check before a
 consequential write. Writ returns `ALLOW`, `DENY`, or `STEP_UP`, and every
-decision creates a receipt in a hash-chained audit log. The server exposes 28
+decision creates a receipt in a hash-chained audit log. The server exposes 29
 tools for checks, authorization, gated execution, receipts, policy, and administration.
 
 The included scanner workflow finds write call sites in a repository. Python

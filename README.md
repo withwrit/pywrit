@@ -155,7 +155,9 @@ clients, Prisma writes, JS SDK calls such as `stripe.refunds.create(...)`, and
 generated REST resource clients: `create` / `update` / `patch` / `remove`
 methods (plus their `...WithHttpInfo` variants) that build request options
 with an explicit write HTTP method and route them through the client request
-pipeline (twilio-style generated clients, e.g. `twilio-node`).
+pipeline (twilio-style generated clients, e.g. `twilio-node`), and
+query-builder methods `insert` / `upsert` / `update` / `delete` that set a
+write HTTP method and return a chainable builder (the postgrest-js shape).
 (Still not covered: the *Python* SDK equivalents like `stripe.Refund.create(...)`
 — see "Not covered" above.)
 
