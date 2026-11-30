@@ -47,8 +47,7 @@ curl -s https://api.withwrit.com/v1/badge/tokens/revoke \
   -d '{"badgeToken": "writ_badge_..."}'
 ```
 
-> The dynamic badge endpoint ships with the gate. Until it's deployed,
-> `POST /v1/badge/tokens` returns 404 — use the static badge above.
+The dynamic endpoint is live — mint a token with the call above. The static badge at the top still works with no key.
 
 ## What the badge proves (and doesn't)
 

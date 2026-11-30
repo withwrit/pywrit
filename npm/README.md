@@ -16,6 +16,7 @@ no API key.
   never rewritten).
 - **Python**: scanned with `ast`; `writ scan --apply` can insert gates with
   your approval.
+- **Go**: scanned with tree-sitter (scan-only; your files are never rewritten).
 
 ## Requirements
 
