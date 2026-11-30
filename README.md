@@ -122,8 +122,7 @@ Python (`.py`) files, parsed with the stdlib `ast` (no extra dependencies):
 - A function that already calls `writ_check(...)` / `_writ_check(...)` counts as gated.
 - Skipped: tests, hidden directories, virtualenvs, `node_modules`, `dist`, `build`.
   Use `--exclude SUBSTR` (repeatable) to skip more.
-- Not covered (review by hand): writes behind dynamically built SQL, third-party SDK
-  calls such as `stripe.Refund.create(...)`, deferred task queues, or shared clients
+- Not covered (review by hand): writes behind dynamically built SQL, or shared clients
   several layers down. The risk report lists these gaps every time.
 
 ### TypeScript / JavaScript (scan-only)
@@ -220,7 +219,7 @@ pip install writ-mcp   # then run `writ-mcp`
 | `writ_revoke` / `writ_reinstate` | The kill switch |
 | `writ_receipts` | Read the tenant's audit log |
 | `writ_verify_receipts` | Verify the audit-log hash chain |
-| `writ_policy` | Manage the verb policy |
+| `writ_policy` | Read the verb policy |
 | `writ_policies` | List the tenant default plus every environment and principal override |
 | `writ_policy_env` | Read or set one environment's sparse policy override |
 | `writ_policy_principal` | Read or set one principal's sparse policy override |
@@ -334,8 +333,7 @@ curl -s https://api.withwrit.com/v1/badge/tokens \
   -d '{}'
 ```
 
-The dynamic endpoint ships with the gate — until it's live, `POST /v1/badge/tokens`
-returns 404 and the static badge above is the one to use.
+The dynamic endpoint is live: `POST /v1/badge/tokens` mints a token and returns the embed snippet. The static badge above still works with no key.
 
 See [`badge/`](badge/) for embed docs and the verification model (what the
 badge proves — and what it doesn't).
