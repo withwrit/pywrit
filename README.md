@@ -158,8 +158,6 @@ with an explicit write HTTP method and route them through the client request
 pipeline (twilio-style generated clients, e.g. `twilio-node`), and
 query-builder methods `insert` / `upsert` / `update` / `delete` that set a
 write HTTP method and return a chainable builder (the postgrest-js shape).
-(Still not covered: the *Python* SDK equivalents like `stripe.Refund.create(...)`
-— see "Not covered" above.)
 
 ![writ scan on a TypeScript agent finds 5 write sites, 1 of 5 gated](https://raw.githubusercontent.com/withwrit/pywrit/main/docs/assets/scan-tsjs.gif)
 
