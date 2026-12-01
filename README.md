@@ -12,6 +12,10 @@ AWS) and records a hash-chained receipt for every decision.
 `writ scan` is **local, deterministic, and free**: it parses your code with Python's
 `ast` module, makes no network calls, and needs no API key.
 
+After your first successful scan, the CLI prints a one-time line pointing at
+this repo so you can star it (interactive terminals only, never in JSON or
+piped output). `writ star` opens this repo in your browser at any time.
+
 ## Install
 
 ```bash

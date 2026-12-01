@@ -613,6 +613,65 @@ _GITHUB_APP_NOTE = ("Run this scan on every push and pull request with the "
 _GITHUB_APP_LINE = "%s Install: %s (guide: %s)" % (
     _GITHUB_APP_NOTE, _GITHUB_APP_INSTALL_URL, _GITHUB_APP_DOCS_URL)
 
+# One-time star nudge: after the first successful interactive scan, point
+# the user at the repo so they can star the project. The flag lives in its
+# own file (~/.writ/state.json) so the credential config file is never
+# rewritten by this path, and the nudge never fires for piped or JSON
+# output.
+_STAR_REPO_URL = "https://github.com/withwrit/pywrit"
+_STAR_NUDGE_LINE = ("If writ caught something useful, star it here: "
+                    + _STAR_REPO_URL)
+
+
+def _star_nudge_state_path():
+    return _pathlib.Path.home() / ".writ" / "state.json"
+
+
+def _star_nudge_shown():
+    try:
+        raw = _star_nudge_state_path().read_text(encoding="utf-8")
+        state = json.loads(raw)
+    except (OSError, ValueError):
+        return False
+    return bool(isinstance(state, dict) and state.get("starNudgeShown"))
+
+
+def _mark_star_nudge_shown():
+    try:
+        path = _star_nudge_state_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        state = {}
+        try:
+            existing = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(existing, dict):
+                state = existing
+        except (OSError, ValueError):
+            pass
+        state["starNudgeShown"] = True
+        path.write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _maybe_print_star_nudge(args):
+    """Print the star nudge once, after the first successful scan.
+
+    Only for interactive terminals with plain-text output: skipped for
+    JSON output, for pipes and redirects, and in CI. Returns True when it
+    printed.
+    """
+    if getattr(args, "format", None) == "json":
+        return False
+    if getattr(args, "json", False):
+        return False
+    if not sys.stdout.isatty():
+        return False
+    if _star_nudge_shown():
+        return False
+    print(_STAR_NUDGE_LINE)
+    _mark_star_nudge_shown()
+    return True
+
 
 def _risk_tier(verb):
     """Classify an inferred verb (domain.action) into high/medium/low risk.
@@ -2552,6 +2611,7 @@ def scan_cmd(args):
                     len(go["files"]) if go["missing_extra"] else 0):
                 print(line)
         print(_GITHUB_APP_LINE)
+        _maybe_print_star_nudge(args)
         return 0
 
     print("writ scan: %s" % root)
@@ -2650,6 +2710,7 @@ def scan_cmd(args):
         else:
             print("nothing to instrument.")
         print(_GITHUB_APP_LINE)
+        _maybe_print_star_nudge(args)
         return 0
 
     do_apply = args.apply
@@ -2673,8 +2734,23 @@ def scan_cmd(args):
             return 2
         code = request("PUT", "/v1/policy", verbs, key=args.key)
         print(_GITHUB_APP_LINE)
+        if code == 0:
+            _maybe_print_star_nudge(args)
         return code
     print(_GITHUB_APP_LINE)
+    _maybe_print_star_nudge(args)
+    return 0
+
+
+def star_cmd(args):
+    """Open the pywrit repo in the default browser (star it there).
+
+    Prints the URL as well so terminals where no browser opens still show
+    where to go.
+    """
+    import webbrowser
+    webbrowser.open(_STAR_REPO_URL)
+    print(_STAR_REPO_URL)
     return 0
 
 
@@ -3226,6 +3302,9 @@ def main():
     scan.add_argument("--key", default="",
                       help="API key (for --push-policy)")
 
+    sub.add_parser("star",
+                   help="Open the pywrit repo on GitHub in your browser (star it there)")
+
     wrap = sub.add_parser(
         "wrap",
         help="Scan, diff, approve, and apply Writ gates in one command",
@@ -3324,6 +3403,8 @@ def main():
         return request("POST", "/v1/tokens/verify", payload, key=args.key)
     if args.cmd == "scan":
         return scan_cmd(args)
+    if args.cmd == "star":
+        return star_cmd(args)
     if args.cmd == "wrap":
         return wrap_cmd(args)
     if args.cmd == "report":
