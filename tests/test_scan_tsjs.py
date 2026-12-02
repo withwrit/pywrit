@@ -114,8 +114,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 11  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 23 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 12  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 27 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
