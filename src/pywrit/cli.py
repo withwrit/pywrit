@@ -1033,8 +1033,9 @@ _TSJS_DB_HINTS = "|".join(sorted(_DB_HINTS | {"knex", "trx", "pool"}))
 _TSJS_DB_METHODS = ("insert|update|del|delete|upsert|truncate|save|remove|"
                     "insertOne|insertMany|updateOne|updateMany|deleteOne|"
                     "deleteMany|replaceOne|bulkWrite")
-_TSJS_HTTP_HINTS = "|".join(sorted(_HTTP_HINTS | {"httpclient", "$http",
-                                                  "request", "agent"}))
+_TSJS_HTTP_HINTS = "|".join(sorted(_HTTP_HINTS | {"_client", "httpclient",
+                                                  "$http", "request",
+                                                  "agent"}))
 _TSJS_HTTP_VERBS = "post|put|patch|delete|del"
 
 # Builder-method writes (postgrest-js shape): a method named insert /
