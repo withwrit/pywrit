@@ -141,9 +141,11 @@ Without the extra, the scanner prints a prominent warning block naming the
 unscanned TS/JS files and keeps going — Python scanning never needs it.
 
 Findings from non-product paths (docs/, scripts/, sandbox/, examples/,
-benchmark/, demo/, and build-tooling files such as gulpfile.js or
-webpack.config.*) are suppressed by default: the report counts them per
-class and names every suppressed path instead of listing them as findings.
+benchmark/, demo/, test-harness directories (ecosystem-tests/, e2e/,
+e2e-tests/, integration-tests/, test-harness/, test-harnesses/), and
+build-tooling files such as gulpfile.js or webpack.config.*) are suppressed
+by default: the report counts them per class and names every suppressed
+path instead of listing them as findings.
 Pass `--include-non-product` to report them like any other finding.
 
 Every scan report ends with a one-line pointer to the Writ GitHub App

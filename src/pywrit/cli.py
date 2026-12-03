@@ -945,6 +945,13 @@ _TSJS_NON_PRODUCT_DIRS = {
     "sandbox": {"sandbox"},
     "benchmark": {"benchmark", "benchmarks"},
     "demo": {"demo", "demos"},
+    # Multi-runtime test harnesses (openai-node ecosystem-tests/, where
+    # the shared cli.ts does mkdir/copyFile/unlink/rename to set up and
+    # tear down each runtime) read as product writes and drown out the
+    # real findings. tests/ / testing/ / __tests__ are intentionally
+    # absent here: _tsjs_should_skip already drops them at collection.
+    "test-infra": {"ecosystem-tests", "e2e", "e2e-tests",
+                   "integration-tests", "test-harness", "test-harnesses"},
 }
 _TSJS_BUILD_TOOL_FILE = _re.compile(
     r"^(gulpfile|gruntfile)(\.babel)?\.(js|mjs|cjs|ts)$"
@@ -956,7 +963,8 @@ def _tsjs_non_product_class(path, root):
     """Return the non-product path class for a TS/JS file, or None.
 
     Directory classes match on whole path segments (docs/, scripts/,
-    sandbox/, examples/, benchmark/, demo/ at any depth), so a product
+    sandbox/, examples/, benchmark/, demo/, e2e/, ecosystem-tests/ and
+    the other test-harness directory names at any depth), so a product
     file beside an excluded directory is unaffected. Build-tooling files
     (gulpfile.js, Gruntfile.js, webpack.config.*, rollup.config.*,
     vite.config.*, and equivalents) match by exact basename anywhere in
