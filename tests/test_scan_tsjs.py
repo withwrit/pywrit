@@ -486,6 +486,63 @@ class NonProductScanTest(unittest.TestCase):
                                         root))
         self.assertIsNone(
             cli._tsjs_non_product_class(root / "lib" / "core.js", root))
+        for rel in ("ecosystem-tests/cli.ts",
+                    "packages/x/ecosystem-tests/harness.ts",
+                    "e2e/checkout.ts", "packages/web/e2e/smoke.ts",
+                    "e2e-tests/checkout.ts", "integration-tests/cli.ts",
+                    "test-harness/run.ts", "test-harnesses/reset.ts"):
+            self.assertEqual(
+                cli._tsjs_non_product_class(root / rel, root),
+                "test-infra", rel)
+        for rel in ("lib/ecosystem-tests-helper.ts", "lib/test-harness.ts",
+                    "lib/e2e-utils.ts"):
+            self.assertIsNone(
+                cli._tsjs_non_product_class(root / rel, root), rel)
+
+
+class TestInfraScanTest(unittest.TestCase):
+    """Test-harness fs-writes are suppressed by default under test-infra
+    (issue: openai-node 1799f19, 23/251 write sites were mkdir /
+    copyFile / unlink / rename in ecosystem-tests/cli.ts)."""
+
+    WRITE = 'fetch("https://api.example.com/x", {method: "POST"})\n'
+    HARNESS = (
+        'import * as fs from "fs/promises";\n'
+        'export async function prepareRuntime(dir: string) {\n'
+        '  await fs.mkdir(dir, { recursive: true });\n'
+        '  await fs.copyFile("fixture.bin", dir + "/fixture.bin");\n'
+        '}\n'
+        'export async function cleanRuntime(dir: string) {\n'
+        '  await fs.unlink(dir + "/fixture.bin");\n'
+        '}\n')
+    HELPER = (
+        'import * as fs from "fs";\n'
+        'export function saveToken(t: string) {\n'
+        '  fs.writeFileSync("/tmp/token", t);\n'
+        '}\n')
+
+    def _layout(self, root):
+        (root / "lib").mkdir(parents=True)
+        (root / "lib" / "core.js").write_text(self.WRITE)
+        (root / "ecosystem-tests").mkdir(parents=True)
+        (root / "ecosystem-tests" / "cli.ts").write_text(self.HARNESS)
+        (root / "lib" / "ecosystem-tests-helper.ts").write_text(self.HELPER)
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_suppressed_by_default_and_restored_by_flag(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            self._layout(root)
+            res = cli._tsjs_scan(root, [])
+            # lib/core.js + the helper beside the harness stay reported
+            self.assertEqual(len(res["sites"]), 2)
+            total = cli._tsjs_suppressed_total(res["suppressed"])
+            self.assertEqual(total, 3)
+            self.assertEqual(set(res["suppressed"]), {"test-infra"})
+            self.assertEqual(res["suppressed"]["test-infra"]["sites"], 3)
+            res2 = cli._tsjs_scan(root, [], include_non_product=True)
+            self.assertEqual(len(res2["sites"]), 5)
+            self.assertEqual(res2["suppressed"], {})
 
 
 class GitHubAppLineTest(unittest.TestCase):
