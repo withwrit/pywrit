@@ -122,7 +122,8 @@ Python (`.py`) files, parsed with the stdlib `ast` (no extra dependencies):
 | AWS SDK | `put_object`, `put_item`, `delete_item`, `upload_file`, `send_message`, `start_execution`, ... |
 
 - Each write is mapped to a verb such as `payments.refund` or `crm.update`, inferred
-  from the file path and function name.
+  from the file path and function name. JS private methods keep their `#` out of the
+  verb, and a write inside a class `constructor` reports the kind fallback action.
 - A function that already calls `writ_check(...)` / `_writ_check(...)` counts as gated.
 - Skipped: tests, hidden directories, virtualenvs, `node_modules`, `dist`, `build`.
   Use `--exclude SUBSTR` (repeatable) to skip more.

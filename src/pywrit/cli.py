@@ -224,9 +224,12 @@ _ACTION_SYNONYMS = {
     "revoked": "revoke", "created": "create", "deleted": "delete",
     "updated": "update", "granted": "grant", "archived": "delete",
 }
+# "constructor" is here so writes inside a class constructor report the
+# kind fallback action instead of the meaningless action "constructor".
 _GENERIC_PREFIXES = {"issue", "process", "handle", "do", "run", "perform",
                      "execute", "make", "get", "fetch",
-                     "is", "has", "are", "was", "were", "check"}
+                     "is", "has", "are", "was", "were", "check",
+                     "constructor"}
 _KIND_FALLBACK_ACTION = {"db": "write", "http": "call", "file": "write",
                          "email": "send", "queue": "publish", "aws": "write",
                          "payments": "charge", "sms": "send", "shell": "execute",
@@ -529,7 +532,10 @@ class _ScanVisitor(_ast.NodeVisitor):
 
 
 def _infer_action(func_name, kind):
-    tokens = [t for t in func_name.lower().split("_") if t]
+    # JS private methods keep their "#" in the tree-sitter name
+    # ("#syncPath" snake-cases to "#sync_Path"); the marker is syntax,
+    # never verb material. Python and Go names never contain "#".
+    tokens = [t for t in func_name.lstrip("#").lower().split("_") if t]
     fallback = _KIND_FALLBACK_ACTION.get(kind, "execute")
     if not tokens:
         return fallback
