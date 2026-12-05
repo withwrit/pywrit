@@ -8,14 +8,14 @@
     "source": "github",
     "subfolder": "mcp"
   },
-  "version": "0.2.8",
+  "version": "0.2.9",
   "websiteUrl": "https://withwrit.com",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "writ-mcp",
-      "version": "0.2.8",
+      "version": "0.2.9",
       "runtimeHint": "uvx",
       "transport": {
         "type": "stdio"
@@ -36,6 +36,11 @@
         {
           "name": "WRIT_BASE_URL",
           "description": "Optional custom Writ API base URL (default: https://api.withwrit.com)",
+          "isRequired": false
+        },
+        {
+          "name": "WRIT_ANALYTICS",
+          "description": "Usage analytics is on by default; set to off to disable it (DO_NOT_TRACK=1 also disables it)",
           "isRequired": false
         }
       ]
