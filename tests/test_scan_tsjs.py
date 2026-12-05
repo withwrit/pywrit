@@ -114,8 +114,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 13  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 31 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 14  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 32 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
@@ -249,6 +249,56 @@ class FixtureRulesTest(unittest.TestCase):
         doc = __import__("json").loads(out)
         self.assertEqual(doc["findings"][0]["kind"], "exec")
         self.assertEqual(doc["findings"][0]["verb"], "exec.execute")
+
+
+class MapSetCollectorTest(unittest.TestCase):
+    """The Map/Set collector feeds db-write only: declared and
+    constructed in-memory names are collected, everything else is not."""
+
+    SRC = """
+interface AttachedStore {
+  files: FileStore;
+  baseline: Map<string, string>;
+  pendingDeletes: Map<string, number>;
+}
+const store = {
+  baseline: new Map(),
+  pendingDeletes: new Map(),
+  files: new FileStore(),
+};
+const local = new Set();
+const cache = new Map();
+class Holder {
+  items: Set<string>;
+  cache = new Map();
+}
+store.sentShas = new Map();
+this.cache = new Map();
+x.catch(() => new Set());
+let plain: string;
+"""
+
+    def _names(self):
+        parser = cli._tsjs_parsers()["typescript"]
+        tree = parser.parse(self.SRC.encode("utf-8"))
+        return cli._tsjs_collect_mapset_names(
+            tree.root_node, cli._TsjsFile(self.SRC.encode("utf-8")))
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_collects_declared_and_constructed_names(self):
+        self.assertEqual(self._names(), {
+            "baseline", "pendingdeletes", "local", "cache", "items",
+            "sentShas".lower()})
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_does_not_collect_non_mapset_or_nested(self):
+        names = self._names()
+        self.assertNotIn("files", names)  # a real store client
+        self.assertNotIn("plain", names)  # a non-Map/Set annotation
+        self.assertNotIn("store", names)  # the holder, not a Map
+        # The `new Set()` nested inside the .catch callback is not a
+        # declaration, so it collects no name at all.
+        self.assertNotIn("set", names)
 
 
 class FileWalkTest(unittest.TestCase):

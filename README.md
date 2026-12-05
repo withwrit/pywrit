@@ -166,7 +166,10 @@ pipeline (twilio-style generated clients, e.g. `twilio-node`), and
 query-builder methods `insert` / `upsert` / `update` / `delete` that set a
 write HTTP method and return a chainable builder (the postgrest-js shape).
 Wrapped-client calls `this._client.post` / `put` / `patch` / `delete` (the
-Stainless generated-SDK shape; `.get` reads stay silent).
+Stainless generated-SDK shape; `.get` reads stay silent). In-memory `Map` /
+`Set` mutations are not database writes: a `.delete` / `.remove` / `.update`
+call on a receiver declared or constructed as a `Map` / `Set` in the same
+file stays silent, while calls on a real store client still fire.
 
 ![writ scan on a TypeScript agent finds 5 write sites, 1 of 5 gated](https://raw.githubusercontent.com/withwrit/pywrit/main/docs/assets/scan-tsjs.gif)
 
