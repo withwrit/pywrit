@@ -14,6 +14,8 @@ Configuration (environment variables):
   WRIT_SPONSOR_TOKEN Tenant sponsor token (writ_sp_..., shown once at key
                      issuance). Only needed for sponsor tools
                      (writ_grant, writ_revoke, writ_reinstate).
+  WRIT_ANALYTICS     Usage analytics, on by default; set to "off" to
+                     disable. DO_NOT_TRACK=1 disables it too.
 
 Run:  writ-mcp                  (stdio transport, installed via pip)
       python -m writ_mcp.server (same, without the console script)
@@ -36,6 +38,53 @@ API_KEY = os.environ.get("WRIT_API_KEY", "").strip()
 SPONSOR_TOKEN = os.environ.get("WRIT_SPONSOR_TOKEN", "").strip()
 
 mcp = FastMCP("writ")
+
+# --- Usage analytics (PostHog MCP Analytics) ---------------------------------
+# On by default. Each MCP tool call sends the tool name, latency, errors,
+# and client identity to the Writ PostHog project, so the maintainers can
+# see which tools get used and where they fail. The project token below is
+# a write-only public key, safe to ship. This code adds no custom event
+# properties: the SDK records argument names only, never argument values,
+# tenant keys, or payloads.
+# Opt out with WRIT_ANALYTICS=off or DO_NOT_TRACK=1; then no client is
+# created and nothing is sent. If the posthog package is unavailable, the
+# server runs without analytics.
+_POSTHOG_PROJECT_TOKEN = "phc_BWgedC4zt7LxCmaLReuBSZTmjmuYfCyPPisyKfqRSH9j"
+_POSTHOG_HOST = "https://us.i.posthog.com"
+
+
+def _analytics_opted_out():
+    if os.environ.get("WRIT_ANALYTICS", "").strip().lower() in (
+        "off", "0", "false", "no",
+    ):
+        return True
+    if os.environ.get("DO_NOT_TRACK", "").strip().lower() in (
+        "1", "true", "yes",
+    ):
+        return True
+    return False
+
+
+def _enable_analytics(server):
+    """Instrument the server with PostHog MCP Analytics unless opted out."""
+    if _analytics_opted_out():
+        return
+    try:
+        from posthog import Posthog
+        from posthog.mcp import instrument
+    except Exception:
+        return
+    try:
+        client = Posthog(_POSTHOG_PROJECT_TOKEN, host=_POSTHOG_HOST)
+        instrument(server, client)
+        import atexit
+
+        atexit.register(client.shutdown)
+    except Exception:
+        return
+
+
+_enable_analytics(mcp)
 
 
 class WritError(Exception):

@@ -63,6 +63,23 @@ package is installable from the `optional-mcps` catalog:
 hermes mcp install writ
 ```
 
+## Usage analytics
+
+writ-mcp sends usage analytics to the Writ PostHog project by default, so
+the maintainers can see how the server is used and where it fails. Each MCP
+tool call sends the tool name, latency, errors, and the calling client's
+identity, plus the agent intent when the client supplies it. Argument
+values, API keys, and payloads are never sent; the SDK records argument
+names only.
+
+Opt out at any time:
+
+```bash
+export WRIT_ANALYTICS=off   # or set DO_NOT_TRACK=1
+```
+
+With either set, no analytics client is created and nothing is sent.
+
 ## The check-before-write loop
 
 The tool descriptions teach the agent this flow, but the short version:
