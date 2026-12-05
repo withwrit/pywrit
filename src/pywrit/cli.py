@@ -1508,6 +1508,100 @@ def _tsjs_classify(call, chain, f, func_name):
     return None
 
 
+# In-memory collection types: a receiver declared or constructed as one
+# of these is local bookkeeping, never a store client.
+_TSJS_MAPSET_TYPES = {"map", "set"}
+
+
+def _tsjs_mapset_ctor_name(node, f):
+    """The Map/Set name when node is a direct `new Map()` / `new Set()`
+    expression, else None. The constructor text is taken before any
+    type arguments, so `new Map<string, string>()` counts."""
+    if node is None or node.type != "new_expression":
+        return None
+    ctor = node.child_by_field_name("constructor")
+    if ctor is None:
+        return None
+    name = f.text(ctor).split("<", 1)[0].strip().lower()
+    return name if name in _TSJS_MAPSET_TYPES else None
+
+
+def _tsjs_mapset_type_name(node, f):
+    """The Map/Set name when node carries a `name: Map<...>` /
+    `name: Set<...>` type annotation, else None. A bare `Map` and a
+    generic `Map<string, string>` both count; anything else does not."""
+    ann = node.child_by_field_name("type")
+    if ann is None or ann.type != "type_annotation" or \
+            not ann.named_children:
+        return None
+    t = ann.named_children[0]
+    if t.type == "generic_type" and t.named_children:
+        name = f.text(t.named_children[0])
+    elif t.type == "type_identifier":
+        name = f.text(t)
+    else:
+        return None
+    name = name.lower()
+    return name if name in _TSJS_MAPSET_TYPES else None
+
+
+def _tsjs_collect_mapset_names(root, f):
+    """Names declared or constructed as an in-memory Map/Set in this
+    file, lowercased. Two shapes only, both direct: a `name: Map<...>` /
+    `name: Set<...>` type annotation on an interface property, a class
+    field, or a variable, and a direct `new Map()` / `new Set()` value
+    of a variable declarator, an object-literal pair, a class field, or
+    an assignment target (for a member-expression target, the property
+    name). A `new Map()` nested inside a callback or any other
+    expression is not a declaration, so it is never collected. The names
+    feed the db-write rule only: a `.delete` / `.remove` / `.update`
+    call whose receiver segment is collected is an in-memory mutation,
+    not a database write."""
+    names = set()
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        t = node.type
+        if t in ("property_signature", "public_field_definition",
+                 "field_definition"):
+            name = (node.child_by_field_name("name") or
+                    node.child_by_field_name("property"))
+            if name is not None:
+                if _tsjs_mapset_type_name(node, f) is not None or \
+                        _tsjs_mapset_ctor_name(
+                            node.child_by_field_name("value"), f) \
+                        is not None:
+                    names.add(f.text(name).lower())
+        elif t == "variable_declarator":
+            name = node.child_by_field_name("name")
+            if name is not None and name.type == "identifier":
+                if _tsjs_mapset_type_name(node, f) is not None or \
+                        _tsjs_mapset_ctor_name(
+                            node.child_by_field_name("value"), f) \
+                        is not None:
+                    names.add(f.text(name).lower())
+        elif t == "pair":
+            key = node.child_by_field_name("key")
+            value = node.child_by_field_name("value")
+            if key is not None and \
+                    _tsjs_mapset_ctor_name(value, f) is not None:
+                names.add((f.literal(key) or f.text(key)).lower())
+        elif t == "assignment_expression":
+            right = node.child_by_field_name("right")
+            if _tsjs_mapset_ctor_name(right, f) is not None:
+                left = node.child_by_field_name("left")
+                target = None
+                if left is not None:
+                    if left.type == "member_expression":
+                        target = left.child_by_field_name("property")
+                    elif left.type == "identifier":
+                        target = left
+                if target is not None:
+                    names.add(f.text(target).lower())
+        stack.extend(node.children)
+    return names
+
+
 def _tsjs_scan_source(src, filename, parser):
     """Return (sites, gated) where sites = [(_WriteSite, rule_id)] and
     gated = {(func_name, func_line)}. Module-level writes use func ""."""
@@ -1515,6 +1609,7 @@ def _tsjs_scan_source(src, filename, parser):
     tree = parser.parse(src)
     aliases, calls, gated = {}, [], set()
     builder = []
+    mapset = _tsjs_collect_mapset_names(tree.root_node, f)
     stack = [(tree.root_node, ("", 0), "")]
     while stack:
         node, fkey, cls = stack.pop()
@@ -1556,6 +1651,13 @@ def _tsjs_scan_source(src, filename, parser):
             gated.add(fkey)
             continue
         hit = _tsjs_classify(node, chain, f, fkey[0])
+        if hit and hit[0] == "db-write" and len(chain) >= 2 and \
+                chain[-2] in mapset:
+            # In-memory Map/Set mutation, not a database write: the
+            # receiver segment immediately before the method is
+            # declared or constructed as a Map/Set in this file.
+            # Scoped to db-write by design; no other rule consults it.
+            continue
         if hit:
             snippet = " ".join(f.text(node).split())[:100]
             sites.append((_WriteSite(filename, fkey[0], cls,
