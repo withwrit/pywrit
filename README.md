@@ -143,7 +143,8 @@ unscanned TS/JS files and keeps going — Python scanning never needs it.
 
 Findings from non-product paths (docs/, scripts/, sandbox/, examples/,
 benchmark/, demo/, test-harness directories (ecosystem-tests/, e2e/,
-e2e-tests/, integration-tests/, test-harness/, test-harnesses/), and
+e2e-tests/, integration-tests/, test-harness/, test-harnesses/,
+testProjects/), and
 build-tooling files such as gulpfile.js or webpack.config.*) are suppressed
 by default: the report counts them per class and names every suppressed
 path instead of listing them as findings.

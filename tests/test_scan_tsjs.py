@@ -562,12 +562,16 @@ class NonProductScanTest(unittest.TestCase):
                     "packages/x/ecosystem-tests/harness.ts",
                     "e2e/checkout.ts", "packages/web/e2e/smoke.ts",
                     "e2e-tests/checkout.ts", "integration-tests/cli.ts",
-                    "test-harness/run.ts", "test-harnesses/reset.ts"):
+                    "test-harness/run.ts", "test-harnesses/reset.ts",
+                    "testProjects/bun/index.ts",
+                    "packages/x/testProjects/types.ts",
+                    "testProjects/types-cjs/typescriptTest.ts"):
             self.assertEqual(
                 cli._tsjs_non_product_class(root / rel, root),
                 "test-infra", rel)
         for rel in ("lib/ecosystem-tests-helper.ts", "lib/test-harness.ts",
-                    "lib/e2e-utils.ts"):
+                    "lib/e2e-utils.ts", "lib/testProjects-helper.ts",
+                    "lib/testProjects.ts", "src/testProjectsClient.ts"):
             self.assertIsNone(
                 cli._tsjs_non_product_class(root / rel, root), rel)
 
@@ -614,6 +618,54 @@ class TestInfraScanTest(unittest.TestCase):
             self.assertEqual(res["suppressed"]["test-infra"]["sites"], 3)
             res2 = cli._tsjs_scan(root, [], include_non_product=True)
             self.assertEqual(len(res2["sites"]), 5)
+            self.assertEqual(res2["suppressed"], {})
+
+
+class TestProjectsScanTest(unittest.TestCase):
+    """Multi-runtime type-test projects are suppressed by default under
+    test-infra (issue: stripe-node f4d501c on pywrit 0.2.29, 20/211 write
+    sites were sdk-kind client calls in testProjects/{bun,cjs,mjs,
+    mjs-ts,esbuild,cloudflare-worker,types,types-cjs})."""
+
+    WRITE = 'fetch("https://api.example.com/x", {method: "POST"})\n'
+    TYPE_TEST = (
+        'import Stripe from "stripe";\n'
+        'const stripe = new Stripe("sk_test_123");\n'
+        'async function exampleFunction(args) {\n'
+        '  await stripe.v1.paymentIntents.create(args);\n'
+        '  await stripe.customers.del(args.id);\n'
+        '}\n')
+    HELPER = (
+        'import * as fs from "fs";\n'
+        'export function saveToken(t: string) {\n'
+        '  fs.writeFileSync("/tmp/token", t);\n'
+        '}\n')
+
+    def _layout(self, root):
+        (root / "lib").mkdir(parents=True)
+        (root / "lib" / "core.js").write_text(self.WRITE)
+        (root / "testProjects" / "bun").mkdir(parents=True)
+        (root / "testProjects" / "bun" / "index.ts").write_text(self.TYPE_TEST)
+        (root / "lib" / "testProjects-helper.ts").write_text(self.HELPER)
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_suppressed_by_default_and_restored_by_flag(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            self._layout(root)
+            res = cli._tsjs_scan(root, [])
+            # lib/core.js + the helper beside the project stay reported
+            self.assertEqual(len(res["sites"]), 2)
+            total = cli._tsjs_suppressed_total(res["suppressed"])
+            self.assertEqual(total, 2)
+            self.assertEqual(set(res["suppressed"]), {"test-infra"})
+            self.assertEqual(res["suppressed"]["test-infra"]["sites"], 2)
+            files = res["suppressed"]["test-infra"]["files"]
+            self.assertEqual(list(files.values()), [2])
+            self.assertTrue(any(k.endswith("testProjects/bun/index.ts")
+                                for k in files))
+            res2 = cli._tsjs_scan(root, [], include_non_product=True)
+            self.assertEqual(len(res2["sites"]), 4)
             self.assertEqual(res2["suppressed"], {})
 
 

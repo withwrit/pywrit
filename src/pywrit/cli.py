@@ -953,11 +953,15 @@ _TSJS_NON_PRODUCT_DIRS = {
     "demo": {"demo", "demos"},
     # Multi-runtime test harnesses (openai-node ecosystem-tests/, where
     # the shared cli.ts does mkdir/copyFile/unlink/rename to set up and
-    # tear down each runtime) read as product writes and drown out the
-    # real findings. tests/ / testing/ / __tests__ are intentionally
-    # absent here: _tsjs_should_skip already drops them at collection.
+    # tear down each runtime) and type-test projects (stripe-node
+    # testProjects/, whose per-runtime example code makes sdk-kind
+    # client write calls against a local stripe-mock) read as product
+    # writes and drown out the real findings. tests/ / testing/ /
+    # __tests__ are intentionally absent here: _tsjs_should_skip already
+    # drops them at collection.
     "test-infra": {"ecosystem-tests", "e2e", "e2e-tests",
-                   "integration-tests", "test-harness", "test-harnesses"},
+                   "integration-tests", "test-harness", "test-harnesses",
+                   "testProjects"},
 }
 _TSJS_BUILD_TOOL_FILE = _re.compile(
     r"^(gulpfile|gruntfile)(\.babel)?\.(js|mjs|cjs|ts)$"
