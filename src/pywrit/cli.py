@@ -269,15 +269,22 @@ _SKIP_DIR_NAMES = {".git", ".hg", ".svn", "__pycache__", ".venv", "venv",
 
 
 class _WriteSite:
-    __slots__ = ("file", "func", "cls", "lineno", "kind", "snippet")
+    __slots__ = ("file", "func", "cls", "lineno", "kind", "snippet",
+                 "verb_action")
 
-    def __init__(self, file, func, cls, lineno, kind, snippet):
+    def __init__(self, file, func, cls, lineno, kind, snippet,
+                 verb_action=None):
         self.file = file
         self.func = func
         self.cls = cls
         self.lineno = lineno
         self.kind = kind
         self.snippet = snippet
+        # Explicit verb action, verbatim: only the Slack bindApiCall
+        # family sets it, because its tail is camelCase
+        # (postMessage) and the inferred verb would lowercase it to
+        # the first token (post). None means infer from func as usual.
+        self.verb_action = verb_action
 
 
 def _recv_name(func):
@@ -1105,6 +1112,87 @@ def _tsjs_builder_write_method(node, f):
     return None
 
 
+# Slack WebClient bindApiCall family (slack-sdk shape): a call to
+# bindApiCall / bindApiCallWithOptionalArgument whose string-literal
+# argument is a dotted Slack method name (<ns>.<method>) binds an
+# HTTP API call, so the definition is the write site when the method
+# tail is a write, exactly like the builder-write family. The callee
+# is the binder, not the write; the write-ness lives in the method
+# name, so this is a parallel corpus, not a _TSJS_RULES pattern.
+# Node-based, so JSDoc examples and comments never fire.
+_TSJS_SLACK_BIND = ("slack-bindapicall", "http")
+_TSJS_SLACK_BIND_CALLS = {"bindapicall", "bindapicallwithoptionalargument"}
+_TSJS_SLACK_METHOD = _re.compile(r"^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z0-9]+)+$")
+# Exact read tails from the methods.ts census (313 literals): reads are
+# list/info/lookup/get/search/test/validate/export/history/members/
+# replies/messages/files/conversations/context/all/userInfo/teamInfo/
+# identity/lookupByEmail/accessLogs/billableInfo/integrationLogs, plus
+# list*/get* compounds (listAssignments, getFile, ...). Everything
+# else is a write, including the singletons openid.connect.token (a
+# token exchange, like oauth.access), slackLists.download.start,
+# calls.end, views.push, reminders.complete, rtm.connect, chat.unfurl,
+# conversations.mark, conversations.open/close, and
+# files.sharedPublicURL. Known miss, kept on purpose: files.
+# getUploadURLExternal mints an upload URL and is arguably a write,
+# but this slice treats all get* tails as reads.
+_TSJS_SLACK_READ_TAILS = {
+    "list", "info", "lookup", "get", "search", "history", "test",
+    "validate", "export", "members", "replies", "messages", "files",
+    "conversations", "context", "all", "userInfo", "teamInfo",
+    "identity", "lookupByEmail", "accessLogs", "billableInfo",
+    "integrationLogs",
+}
+_TSJS_SLACK_READ_PREFIXES = ("list", "get")
+
+
+def _tsjs_slack_bind_method(node, f):
+    """The dotted Slack method name bound by a bindApiCall /
+    bindApiCallWithOptionalArgument call, or None. The literal is
+    usually the second argument (`this` is first) and may sit on a
+    following line, so it is read from the tree-sitter arguments node,
+    not by line matching. A non-literal argument (a variable, a
+    template with substitutions) is not a signal."""
+    args = node.child_by_field_name("arguments")
+    if args is None:
+        return None
+    for arg in args.named_children:
+        lit = f.literal(arg)
+        if lit is not None and _TSJS_SLACK_METHOD.match(lit):
+            return lit
+    return None
+
+
+def _tsjs_slack_is_write(method):
+    """True when a dotted Slack method name is a write: its last
+    segment is a write unless it is in the read set or starts with a
+    read prefix (list/get) followed by an uppercase letter."""
+    tail = method.rpartition(".")[2]
+    if tail in _TSJS_SLACK_READ_TAILS:
+        return False
+    for prefix in _TSJS_SLACK_READ_PREFIXES:
+        if tail.startswith(prefix) and len(tail) > len(prefix) and \
+                tail[len(prefix)].isupper():
+            return False
+    return True
+
+
+def _tsjs_slack_property(node, f):
+    """(pair node, property name) for the nearest enclosing object
+    pair, or (None, None). Slack definitions are object-literal
+    properties (`postMessage: bindApiCall(...)`), so the property name
+    is the report function name and the pair line is the definition
+    line."""
+    n = node.parent
+    while n is not None:
+        if n.type == "pair":
+            key = n.child_by_field_name("key")
+            if key is not None:
+                return n, (f.literal(key) or f.text(key))
+            return n, None
+        n = n.parent
+    return None, None
+
+
 # (rule id, kind, callee patterns, condition). First match wins.
 # Patterns are dotted callee chains (after import aliasing and dropping a
 # leading `this`): `a|b` alternatives, `*` one segment, `**` any segments.
@@ -1654,6 +1742,29 @@ def _tsjs_scan_source(src, filename, parser):
         if chain[-1] in _TSJS_GATE_NAMES:
             gated.add(fkey)
             continue
+        if len(chain) == 1 and chain[0] in _TSJS_SLACK_BIND_CALLS:
+            # Slack WebClient bindApiCall family: the binder call binds
+            # a dotted Slack method name, and the definition is the
+            # write site when the method tail is a write. The verb
+            # carries the tail verbatim (web_api.postMessage), so the
+            # site keeps it as an explicit verb action; the fkey is
+            # the property and definition line, so each definition
+            # counts as its own function in the report.
+            method = _tsjs_slack_bind_method(node, f)
+            if method is not None and _tsjs_slack_is_write(method):
+                pair, prop = _tsjs_slack_property(node, f)
+                tail = method.rpartition(".")[2]
+                line = (pair.start_point[0] + 1 if pair is not None
+                        else node.start_point[0] + 1)
+                func = prop or fkey[0]
+                snippet = " ".join(
+                    f.text(pair if pair is not None else node)
+                    .split())[:100]
+                sites.append((_WriteSite(
+                    filename, func, cls, line, _TSJS_SLACK_BIND[1],
+                    snippet, verb_action=tail),
+                    _TSJS_SLACK_BIND[0], (func, line)))
+                continue
         hit = _tsjs_classify(node, chain, f, fkey[0])
         if hit and hit[0] == "db-write" and len(chain) >= 2 and \
                 chain[-2] in mapset:
@@ -2360,6 +2471,16 @@ def _tsjs_verb(rel, func_name, cls_name, kind):
     return infer_verb(base, snake, cls_name, kind)
 
 
+def _tsjs_site_verb(rel, site):
+    """Verb for a TS/JS site. A site with an explicit verb action
+    (the Slack bindApiCall family, whose tail is verbatim camelCase)
+    uses domain.<tail>; everything else infers from the function
+    name as before."""
+    if site.verb_action is not None:
+        return "%s.%s" % (_infer_domain(rel, site.cls), site.verb_action)
+    return _tsjs_verb(rel, site.func, site.cls, site.kind)
+
+
 def _tsjs_scan(root, excludes, include_non_product=False):
     """Return dict with files, skipped, sites, gated, suppressed, or hint
     when the extra is missing. Never raises on a bad file.
@@ -2431,7 +2552,7 @@ def _scan_findings_json(root, sites, gated_funcs, tsjs, ts_sites,
         })
     for s, _rid, fkey in ts_sites:
         rel = _pathlib.Path(s.file).relative_to(root)
-        verb = _tsjs_verb(rel, fkey[0], s.cls, s.kind)
+        verb = _tsjs_site_verb(rel, s)
         findings.append({
             "file": rel.as_posix(),
             "line": s.lineno,
@@ -2604,7 +2725,7 @@ def _analyze_scan(root, files, skipped, sites, gated, tsjs, go=None):
                          "require_grant")
     for (f, func_name, _ln), ss in sorted(ts_by_func.items()):
         rel = _pathlib.Path(f).relative_to(root)
-        verbs.setdefault(_tsjs_verb(rel, func_name, ss[0].cls, ss[0].kind),
+        verbs.setdefault(_tsjs_site_verb(rel, ss[0]),
                          "require_grant")
     for (f, func_name, _ln), ss in sorted(go_by_func.items()):
         rel = _pathlib.Path(f).relative_to(root)
