@@ -167,7 +167,9 @@ pipeline (twilio-style generated clients, e.g. `twilio-node`), and
 query-builder methods `insert` / `upsert` / `update` / `delete` that set a
 write HTTP method and return a chainable builder (the postgrest-js shape).
 Wrapped-client calls `this._client.post` / `put` / `patch` / `delete` (the
-Stainless generated-SDK shape; `.get` reads stay silent). In-memory `Map` /
+Stainless generated-SDK shape; `.get` reads stay silent). Slack WebClient
+`bindApiCall` / `bindApiCallWithOptionalArgument` definitions binding a
+dotted method name whose tail is a write (read tails stay silent). In-memory `Map` /
 `Set` mutations are not database writes: a `.delete` / `.remove` / `.update`
 call on a receiver declared or constructed as a `Map` / `Set` in the same
 file stays silent, while calls on a real store client still fire.

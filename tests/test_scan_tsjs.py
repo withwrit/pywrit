@@ -88,7 +88,8 @@ class FixtureRulesTest(unittest.TestCase):
     def test_every_rule_has_a_fixture(self):
         covered = {r for (_f, _l, r) in _expected()}
         self.assertEqual(covered, {r[0] for r in cli._TSJS_RULES} |
-                         {cli._TSJS_BUILDER_WRITE[0]})
+                         {cli._TSJS_BUILDER_WRITE[0],
+                          cli._TSJS_SLACK_BIND[0]})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_negative_reads_not_flagged(self):
@@ -103,6 +104,41 @@ class FixtureRulesTest(unittest.TestCase):
         self.assertIn("nothing to instrument.", out)
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_slack_bindapicall_fixture_writes_and_verbs(self):
+        # The Slack fixture on its own: exactly the four write
+        # definitions, with the method tail verbatim in the verb
+        # (slack.postMessage, not slack.post), and zero sites for
+        # the reads (list, info, getFile) and the negatives (a
+        # variable method name, a bindApiCall mention in a comment).
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            shutil.copy(str(FIXTURES / "slack.ts"), str(root / "slack.ts"))
+            policy = pathlib.Path(td) / "p.json"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = cli.scan_cmd(_args(root, policy))
+            out = buf.getvalue()
+            verbs = __import__("json").loads(policy.read_text())
+        self.assertEqual(code, 0)
+        self.assertIn("ts/js write sites: 4 in 4 function(s)", out)
+        self.assertEqual(_findings(out), {
+            ("slack.ts", 5, "slack-bindapicall"),
+            ("slack.ts", 9, "slack-bindapicall"),
+            ("slack.ts", 10, "slack-bindapicall"),
+            ("slack.ts", 16, "slack-bindapicall"),
+        })
+        self.assertIn("slack.ts:5 [http] slack-bindapicall postMessage():",
+                      out)
+        self.assertIn("slack.ts:16 [http] slack-bindapicall create():",
+                      out)
+        for v in ("slack.postMessage", "slack.postEphemeral",
+                  "slack.deleteScheduledMessage", "slack.create"):
+            self.assertEqual(verbs.get(v), "require_grant", v)
+        self.assertEqual(set(verbs), {
+            "slack.postMessage", "slack.postEphemeral",
+            "slack.deleteScheduledMessage", "slack.create"})
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_output_format_counts_gating_and_verbs(self):
         with tempfile.TemporaryDirectory() as td:
             root = _copy_fixtures(pathlib.Path(td) / "repo")
@@ -114,8 +150,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 14  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 32 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 15  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 36 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
@@ -124,7 +160,9 @@ class FixtureRulesTest(unittest.TestCase):
         for v in ("payments.refund", "payments.record", "payments.export",
                   "storage.save", "storage.create", "http.create", "legacy.write",
                   "rest.create", "rest.update", "rest.delete",
-                  "postgrest.create", "postgrest.update", "postgrest.delete"):
+                  "postgrest.create", "postgrest.update", "postgrest.delete",
+                  "slack.postMessage", "slack.postEphemeral",
+                  "slack.deleteScheduledMessage", "slack.create"):
             self.assertEqual(verbs.get(v), "require_grant", v)
         self.assertIn("nothing to instrument (ts/js findings are scan-only", out)
 
