@@ -150,8 +150,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 15  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 36 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 17  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 37 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
@@ -603,13 +603,17 @@ class NonProductScanTest(unittest.TestCase):
                     "test-harness/run.ts", "test-harnesses/reset.ts",
                     "testProjects/bun/index.ts",
                     "packages/x/testProjects/types.ts",
-                    "testProjects/types-cjs/typescriptTest.ts"):
+                    "testProjects/types-cjs/typescriptTest.ts",
+                    "packages/x/test/types/methods/apps.test-d.ts",
+                    "apps.test-d.ts",
+                    "app/widgets.test-d.tsx"):
             self.assertEqual(
                 cli._tsjs_non_product_class(root / rel, root),
                 "test-infra", rel)
         for rel in ("lib/ecosystem-tests-helper.ts", "lib/test-harness.ts",
                     "lib/e2e-utils.ts", "lib/testProjects-helper.ts",
-                    "lib/testProjects.ts", "src/testProjectsClient.ts"):
+                    "lib/testProjects.ts", "src/testProjectsClient.ts",
+                    "lib/test-d-helper.ts"):
             self.assertIsNone(
                 cli._tsjs_non_product_class(root / rel, root), rel)
 
@@ -656,6 +660,58 @@ class TestInfraScanTest(unittest.TestCase):
             self.assertEqual(res["suppressed"]["test-infra"]["sites"], 3)
             res2 = cli._tsjs_scan(root, [], include_non_product=True)
             self.assertEqual(len(res2["sites"]), 5)
+            self.assertEqual(res2["suppressed"], {})
+
+
+class TypeTestScanTest(unittest.TestCase):
+    """`.test-d.ts` type assertions are suppressed by default under
+    test-infra (issue: node-slack-sdk c0f9d60 on pywrit 0.2.30, 4/16
+    findings were db writes in apps.test-d.ts, where the calls sit
+    inside expectError(...) type assertions and never execute)."""
+
+    WRITE = 'fetch("https://api.example.com/x", {method: "POST"})\n'
+    TYPE_ASSERTIONS = (
+        "import { expectError } from 'tsd';\n"
+        "const web = new WebClient('TOKEN');\n"
+        "expectError(web.apps.user.connection.update());\n"
+        "expectError(web.apps.user.connection.update({}));\n"
+        "expectError(\n"
+        "  web.apps.user.connection.update({ user_id: 'U1234' }),\n"
+        ");\n"
+        "expectError(\n"
+        "  web.apps.user.connection.update({ status: 'connected' }),\n"
+        ");\n")
+    HELPER = (
+        'export function updateRow(connection: any, id: string) {\n'
+        '  connection.update(id);\n'
+        '}\n')
+
+    def _layout(self, root):
+        (root / "lib").mkdir(parents=True)
+        (root / "lib" / "core.js").write_text(self.WRITE)
+        (root / "test" / "types" / "methods").mkdir(parents=True)
+        (root / "test" / "types" / "methods" / "apps.test-d.ts").write_text(
+            self.TYPE_ASSERTIONS)
+        (root / "lib" / "test-d-helper.ts").write_text(self.HELPER)
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_suppressed_by_default_and_restored_by_flag(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            self._layout(root)
+            res = cli._tsjs_scan(root, [])
+            # lib/core.js + the helper beside the suffix stay reported
+            self.assertEqual(len(res["sites"]), 2)
+            total = cli._tsjs_suppressed_total(res["suppressed"])
+            self.assertEqual(total, 4)
+            self.assertEqual(set(res["suppressed"]), {"test-infra"})
+            self.assertEqual(res["suppressed"]["test-infra"]["sites"], 4)
+            files = res["suppressed"]["test-infra"]["files"]
+            self.assertEqual(list(files.values()), [4])
+            self.assertTrue(any(k.endswith("test/types/methods/apps.test-d.ts")
+                                for k in files))
+            res2 = cli._tsjs_scan(root, [], include_non_product=True)
+            self.assertEqual(len(res2["sites"]), 6)
             self.assertEqual(res2["suppressed"], {})
 
 
