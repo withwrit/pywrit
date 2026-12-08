@@ -947,9 +947,10 @@ _TSJS_MAX_BYTES = 1000000  # larger files are almost always bundles
 # docs/scripts/*, sandbox/*, scripts/benchmark-*). They are suppressed from
 # the report by default — counted per class under "suppressed" — and
 # restored with --include-non-product. Matching is by whole directory
-# segment or exact build-file basename, never filename substring, so
-# product code next to an excluded directory (and files like
-# lib/benchmark-utils.ts) stays reported. This is the single, central
+# segment, exact build-file basename, or .test-d.ts(x) filename suffix,
+# never filename substring, so product code next to an excluded
+# directory (and files like lib/benchmark-utils.ts or
+# lib/test-d-helper.ts) stays reported. This is the single, central
 # exclusion list for TS/JS; don't scatter string matches elsewhere.
 _TSJS_NON_PRODUCT_DIRS = {
     "docs": {"docs", "doc"},
@@ -974,6 +975,11 @@ _TSJS_BUILD_TOOL_FILE = _re.compile(
     r"^(gulpfile|gruntfile)(\.babel)?\.(js|mjs|cjs|ts)$"
     r"|^(webpack|rollup|vite|esbuild|tsup|snowpack|babel)\.config\.(js|mjs|cjs|ts)$"
     r"|^karma\.conf\.(js|mjs|cjs|ts)$", _re.I)
+# tsd-style type assertions (expectError(...), expectAssignable(...))
+# never execute, and a .test-d.ts(x) file holds no runtime code, so a
+# write call inside one is never a real write. Filename suffix match,
+# the same class as the test-harness directories.
+_TSJS_TYPE_TEST_FILE = _re.compile(r"\.test-d\.tsx?$", _re.I)
 
 
 def _tsjs_non_product_class(path, root):
@@ -985,13 +991,19 @@ def _tsjs_non_product_class(path, root):
     file beside an excluded directory is unaffected. Build-tooling files
     (gulpfile.js, Gruntfile.js, webpack.config.*, rollup.config.*,
     vite.config.*, and equivalents) match by exact basename anywhere in
-    the tree so monorepo package configs are covered too.
+    the tree so monorepo package configs are covered too. Type-test
+    files (tsd-style packages/web-api/test/types/methods/apps.test-d.ts
+    in node-slack-sdk) match by .test-d.ts / .test-d.tsx filename
+    suffix. Matching is never filename substring, so a product file
+    like lib/test-d-helper.ts stays reported.
     """
     rel = path.relative_to(root)
     segs = set(rel.parts[:-1])
     for cls, names in _TSJS_NON_PRODUCT_DIRS.items():
         if segs & names:
             return cls
+    if _TSJS_TYPE_TEST_FILE.search(path.name):
+        return "test-infra"
     if _TSJS_BUILD_TOOL_FILE.match(path.name):
         return "build-tooling"
     return None
