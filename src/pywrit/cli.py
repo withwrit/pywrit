@@ -1612,6 +1612,160 @@ def _tsjs_classify(call, chain, f, func_name):
     return None
 
 
+# Request-object dispatch family (sendgrid-nodejs shape): a call whose
+# callee tail is `request` or `api` (client.request(request), sg.API(
+# request)) dispatches a {method, url} request object built elsewhere,
+# so the callee carries no write verb and the method lives in the
+# object. The call is a write site when the first argument resolves,
+# in this order, to a request object with a literal write method:
+# 1) an inline object literal with a write `method` pair (exactly
+#    the shape _tsjs_has_write_method already reads),
+# 2) a same-file local name bound to an object literal with a write
+#    `method` pair (`const request = {method: 'POST', ...}` or
+#    `request = {...}`),
+# 3) a same-file local name bound to an `emptyRequest({...})` call,
+#    any receiver, whose object argument carries a write `method`
+#    pair (sg.emptyRequest).
+# A GET/HEAD/OPTIONS method or a missing `method` property is never
+# a site; the builder and the emptyRequest call count nothing on
+# their own, so only the dispatch line reports. The collector's
+# names live outside _tsjs_classify's signature, so _tsjs_scan_source
+# wires the family in after the table rules: a call a table rule
+# claims (axios.request / https.request with a write-method config
+# object) keeps its table rule, and only an unclaimed dispatch
+# lands here.
+_TSJS_REQUEST_OBJECT_WRITE = ("request-object-write", "http")
+_TSJS_REQUEST_OBJECT_DISPATCH = {"request", "api"}
+_TSJS_EMPTY_REQUEST_TAIL = "emptyrequest"
+
+
+def _tsjs_inline_write_object(call, f):
+    """True when the call's first argument is an inline object literal
+    with a write `method` pair: `client.request({method: 'POST',
+    url: '/v3/mail/send'})`. Exactly the object pair of
+    _tsjs_has_write_method, with the identifier arms (request1 /
+    request2, that helper's fetch-write shapes) cut out. GET and
+    missing-method objects return False."""
+    args = _tsjs_args(call)
+    return bool(args) and _tsjs_has_write_method(call, f) and \
+        args[0].type == "object"
+
+
+def _tsjs_request_object_value(node, f):
+    """True when a direct declarator/assignment value is a request
+    object with a write method: an object literal with a write
+    `method` pair, or an `emptyRequest({...})` call (any receiver)
+    whose object-literal argument carries a write `method` pair.
+    A GET/HEAD value or a value without a `method` pair is False, so
+    a rebound name stays silent. Anything else (a bare identifier or
+    member expression, another call) is not a request object."""
+    if node is None:
+        return False
+    if node.type == "object":
+        for pair in node.named_children:
+            if pair.type != "pair":
+                continue
+            k = pair.child_by_field_name("key")
+            key = (f.literal(k) or f.text(k)) if k is not None else ""
+            if key != "method":
+                continue
+            v = f.literal(pair.child_by_field_name("value"))
+            return v is not None and v.lower() in _TSJS_WRITE_METHODS
+        return False
+    if node.type == "call_expression":
+        raw = f.chain(node.child_by_field_name("function"))
+        tail = raw[-1][:-2] if raw and raw[-1].endswith("()") else \
+            (raw[-1] if raw else "")
+        if tail.lower() != _TSJS_EMPTY_REQUEST_TAIL:
+            return False
+        args = _tsjs_args(node)
+        return bool(args) and \
+            _tsjs_request_object_value(args[0], f) if args else False
+    return False
+
+
+def _tsjs_collect_request_object_names(root, f):
+    """Direct bindings of local names to request-object values, keyed
+    by enclosing function (the same fkey the scan walk uses: (name,
+    line), module level under ("", 0)). Each name maps to its
+    bindings in source order as (start byte, is-write) pairs, where
+    is-write is _tsjs_request_object_value of the bound value: an
+    object literal or an `emptyRequest(...)` call carrying a literal
+    write method. Two direct-binding shapes only, same discipline as
+    _tsjs_collect_mapset_names: a var/let/const declarator with an
+    identifier name, or a bare assignment to an identifier. Every
+    direct binding is recorded, write or not, because the binding in
+    effect at a dispatch line is the latest one before it: a name
+    rebound from POST to GET (the sendgrid widget controller reuses
+    `request` for a GET dispatch after POST dispatches in the same
+    function) must go silent at the GET dispatch and still fire at
+    the POST ones. A value nested inside any expression (a member
+    chain, an interceptor wrapper) is never a binding, and a member
+    assignment (`obj.last = {...}`) binds no plain name."""
+    names = {}
+    stack = [(root, ("", 0))]
+    while stack:
+        node, fkey = stack.pop()
+        if node.type in _TSJS_FUNC_TYPES:
+            name = _tsjs_func_name(node, f)
+            if name:
+                fkey = (name, node.start_point[0] + 1)
+        if node.type == "variable_declarator":
+            name = node.child_by_field_name("name")
+            if name is not None and name.type == "identifier":
+                names.setdefault(fkey, {}).setdefault(
+                    f.text(name).lower(), []).append((
+                        node.start_byte,
+                        _tsjs_request_object_value(
+                            node.child_by_field_name("value"), f)))
+        elif node.type == "assignment_expression":
+            left = node.child_by_field_name("left")
+            if left is not None and left.type == "identifier":
+                names.setdefault(fkey, {}).setdefault(
+                    f.text(left).lower(), []).append((
+                        node.start_byte,
+                        _tsjs_request_object_value(
+                            node.child_by_field_name("right"), f)))
+        stack.extend((c, fkey) for c in node.children)
+    for scope in names.values():
+        for bindings in scope.values():
+            bindings.sort()
+    return names
+
+
+def _tsjs_request_object_names_at(by_func, fkey, byte):
+    """Names whose binding in effect at `byte` is a write request
+    object: for each name, the latest direct binding before `byte`
+    in the call's function, or at module level when the function
+    has no binding of the name, must be a write object. A GET or
+    method-less rebinding after a POST binding silences later
+    dispatches of that name in the same function."""
+    names = set()
+    for scope in (by_func.get(fkey, {}), by_func.get(("", 0), {})):
+        for name, bindings in scope.items():
+            live = None
+            for bbyte, is_write in bindings:
+                if bbyte >= byte:
+                    break
+                live = is_write
+            if live:
+                names.add(name)
+    return names
+
+
+def _tsjs_request_object_write(call, names, f):
+    """Write-site test for the request-object dispatch family: the
+    call's first argument is an inline write-method object literal
+    (arm 1) or a local identifier whose binding in effect at the call
+    is a write request object (arms 2 and 3). `names` is the resolved
+    set from _tsjs_request_object_names_at for this call's position."""
+    if _tsjs_inline_write_object(call, f):
+        return True
+    args = _tsjs_args(call)
+    return bool(args) and args[0].type == "identifier" and \
+        f.text(args[0]).lower() in names
+
+
 # In-memory collection types: a receiver declared or constructed as one
 # of these is local bookkeeping, never a store client.
 _TSJS_MAPSET_TYPES = {"map", "set"}
@@ -1714,6 +1868,7 @@ def _tsjs_scan_source(src, filename, parser):
     aliases, calls, gated = {}, [], set()
     builder = []
     mapset = _tsjs_collect_mapset_names(tree.root_node, f)
+    request_objects = _tsjs_collect_request_object_names(tree.root_node, f)
     stack = [(tree.root_node, ("", 0), "")]
     while stack:
         node, fkey, cls = stack.pop()
@@ -1790,6 +1945,29 @@ def _tsjs_scan_source(src, filename, parser):
             sites.append((_WriteSite(filename, fkey[0], cls,
                                      node.start_point[0] + 1, hit[1], snippet),
                           hit[0], fkey))
+        elif len(chain) >= 2 and \
+                chain[-1] in _TSJS_REQUEST_OBJECT_DISPATCH:
+            # Request-object dispatch family, only when no table rule
+            # claimed the call: axios.request / https.request with a
+            # write-method config object stay http-config-write, and a
+            # generic client.request / sg.API dispatch of a request
+            # object lands here. The write method lives in the request
+            # object, so the inference verb comes from the enclosing
+            # function like any other call rule; one site per dispatch,
+            # the builder line counts nothing. The name lookup is the
+            # binding in effect at the call (per function, plus module
+            # level): a GET-bound `request` in a sibling function, or
+            # a POST binding rebound to GET earlier in the same
+            # function, stays silent.
+            bound = _tsjs_request_object_names_at(
+                request_objects, fkey, node.start_byte)
+            if _tsjs_request_object_write(node, bound, f):
+                snippet = " ".join(f.text(node).split())[:100]
+                sites.append((_WriteSite(filename, fkey[0], cls,
+                                         node.start_point[0] + 1,
+                                         _TSJS_REQUEST_OBJECT_WRITE[1],
+                                         snippet),
+                              _TSJS_REQUEST_OBJECT_WRITE[0], fkey))
     sites.extend(builder)
     return sites, gated
 

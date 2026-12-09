@@ -89,7 +89,8 @@ class FixtureRulesTest(unittest.TestCase):
         covered = {r for (_f, _l, r) in _expected()}
         self.assertEqual(covered, {r[0] for r in cli._TSJS_RULES} |
                          {cli._TSJS_BUILDER_WRITE[0],
-                          cli._TSJS_SLACK_BIND[0]})
+                          cli._TSJS_SLACK_BIND[0],
+                          cli._TSJS_REQUEST_OBJECT_WRITE[0]})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_negative_reads_not_flagged(self):
@@ -139,6 +140,110 @@ class FixtureRulesTest(unittest.TestCase):
             "slack.deleteScheduledMessage", "slack.create"})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_request_object_fixture_writes_and_verbs(self):
+        # The request-object fixture on its own: exactly the four write
+        # dispatches (bound literal, bound emptyRequest, inline literal),
+        # with the enclosing function name in the verb, and zero sites
+        # for the GET-bound, method-less, and unbound negatives, even
+        # though sibling functions bind the same `request` name to a
+        # POST object (the collector is per function, not per file).
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            shutil.copy(str(FIXTURES / "request-object.js"),
+                        str(root / "request-object.js"))
+            policy = pathlib.Path(td) / "p.json"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = cli.scan_cmd(_args(root, policy))
+            out = buf.getvalue()
+            verbs = __import__("json").loads(policy.read_text())
+        self.assertEqual(code, 0)
+        self.assertIn("ts/js write sites: 4 in 4 function(s)", out)
+        self.assertEqual(_findings(out), {
+            ("request-object.js", 12, "request-object-write"),
+            ("request-object.js", 21, "request-object-write"),
+            ("request-object.js", 30, "request-object-write"),
+            ("request-object.js", 36, "request-object-write"),
+        })
+        self.assertIn("request-object.js:12 [http] request-object-write "
+                      "send():", out)
+        self.assertIn("request-object.js:36 [http] request-object-write "
+                      "inline():", out)
+        for v in ("request_object.send", "request_object.batch",
+                  "request_object.confirm", "request_object.inline"):
+            self.assertEqual(verbs.get(v), "require_grant", v)
+        self.assertEqual(set(verbs), {
+            "request_object.send", "request_object.batch",
+            "request_object.confirm", "request_object.inline"})
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_request_object_name_collector_scopes_by_function(self):
+        # The collector keys bindings by enclosing function and keeps
+        # them in source order with a write flag: a POST-bound name in
+        # one function, a GET-bound same name in another, a PUT-bound
+        # emptyRequest name rebound to a PATCH literal in the same
+        # function, a POST binding rebound to GET in the same function,
+        # a method-less binding, and a member assignment (never a
+        # plain identifier binding).
+        src = "\n".join([
+            "const top = {method: 'DELETE', url: '/top'};",
+            "",
+            "function postBound() {",
+            "  const request = {method: 'POST', url: '/a'};",
+            "}",
+            "",
+            "function getBound() {",
+            "  var request = sg.emptyRequest({method: 'GET', path: '/b'});",
+            "}",
+            "",
+            "function putBound() {",
+            "  let req = sg.emptyRequest({method: 'PUT', path: '/c'});",
+            "  req = {method: 'PATCH', url: '/d'};",
+            "}",
+            "",
+            "function rebound() {",
+            "  var request = sg.emptyRequest({method: 'POST', path: '/e'});",
+            "  request = sg.emptyRequest({method: 'GET', path: '/f'});",
+            "}",
+            "",
+            "function noMethod() {",
+            "  const plain = {url: '/g'};",
+            "}",
+            "",
+            "function memberAssign() {",
+            "  holder.last = {method: 'POST', url: '/h'};",
+            "}",
+            "",
+        ]).encode("utf-8")
+        parser = cli._tsjs_parsers()["javascript"]
+        tree = parser.parse(src)
+        names = cli._tsjs_collect_request_object_names(
+            tree.root_node, cli._TsjsFile(src))
+        by_flag = {k: {n: [w for (_b, w) in bs] for n, bs in s.items()}
+                   for k, s in names.items()}
+        self.assertEqual(by_flag, {
+            ("", 0): {"top": [True]},
+            ("postBound", 3): {"request": [True]},
+            ("getBound", 7): {"request": [False]},
+            ("putBound", 11): {"req": [True, True]},
+            ("rebound", 16): {"request": [True, False]},
+            ("noMethod", 21): {"plain": [False]},
+        })
+        # The binding in effect decides: POST then GET in `rebound`
+        # leaves the name live only before the rebinding (the
+        # module-level `top` stays live at both points).
+        rebound = names[("rebound", 16)]["request"]
+        first_byte = rebound[0][0]
+        second_byte = rebound[1][0]
+        self.assertEqual(
+            cli._tsjs_request_object_names_at(
+                names, ("rebound", 16), first_byte + 1),
+            {"request", "top"})
+        self.assertEqual(
+            cli._tsjs_request_object_names_at(
+                names, ("rebound", 16), second_byte + 1), {"top"})
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_output_format_counts_gating_and_verbs(self):
         with tempfile.TemporaryDirectory() as td:
             root = _copy_fixtures(pathlib.Path(td) / "repo")
@@ -150,8 +255,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 17  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 37 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 18  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 41 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
@@ -162,7 +267,9 @@ class FixtureRulesTest(unittest.TestCase):
                   "rest.create", "rest.update", "rest.delete",
                   "postgrest.create", "postgrest.update", "postgrest.delete",
                   "slack.postMessage", "slack.postEphemeral",
-                  "slack.deleteScheduledMessage", "slack.create"):
+                  "slack.deleteScheduledMessage", "slack.create",
+                  "request_object.send", "request_object.batch",
+                  "request_object.confirm", "request_object.inline"):
             self.assertEqual(verbs.get(v), "require_grant", v)
         self.assertIn("nothing to instrument (ts/js findings are scan-only", out)
 
