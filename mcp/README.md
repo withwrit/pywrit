@@ -1,9 +1,22 @@
 # writ-mcp
 
-The [Writ](https://withwrit.com) gate as an MCP server. Give any MCP-compatible
-agent point-of-action control: the agent calls Writ **before** a consequential
-write, gets back `ALLOW`, `DENY`, or `STEP_UP`, and every outcome creates an
-audit receipt.
+The [Writ](https://withwrit.com) gate as an MCP server: agent authorization
+for MCP clients. If you want to control what an AI agent is allowed to do,
+allow or deny its tool calls before they execute, or keep audit receipts for
+agent actions, this server is that control point.
+
+Give any MCP-compatible agent point-of-action control: the agent calls Writ
+**before** a consequential write, gets back `ALLOW`, `DENY`, or `STEP_UP`
+(a named human sponsor must approve first), and every outcome creates a
+signed, hash-chained audit receipt in a tamper-evident audit log. 29 tools
+in total: the gate (`writ_check`), token verification and single-use leases
+for gated execution, human approval and the kill switch, policy management,
+receipt inspection and chain verification, a keyless sandbox, and a local
+scanner that finds ungated write sites in Python, TypeScript/JavaScript
+(scan-only), and Go (scan-only) code.
+
+Pricing: 10,000 receipts per month free, no credit card, then $1 per 1,000
+receipts. `writ_sandbox` and `writ_scan` work with no API key at all.
 
 <!-- mcp-name: io.github.withwrit/writ -->
 
@@ -56,7 +69,7 @@ Any MCP client (generic stdio config):
 }
 ```
 
-Hermes (NousResearch/hermes-agent) catalog entry — once published, this
+Hermes (NousResearch/hermes-agent) catalog entry, once published, this
 package is installable from the `optional-mcps` catalog:
 
 ```bash
@@ -84,9 +97,9 @@ With either set, no analytics client is created and nothing is sent.
 
 The tool descriptions teach the agent this flow, but the short version:
 
-1. `writ_check(sponsor_id, agent_id, verb, target, purpose)` — before the write.
+1. `writ_check(sponsor_id, agent_id, verb, target, purpose)`, before the write.
 2. `ALLOW` → you get a 90-second `authToken` bound to that exact write.
-3. `writ_verify_token(auth_token, verb, target, purpose)` — immediately before
+3. `writ_verify_token(auth_token, verb, target, purpose)`, immediately before
    executing, to prove the authorization still matches what you're doing.
 4. `DENY` → do not proceed. `STEP_UP` → a human sponsor approves
    (via `writ_grant` or the dashboard), then check again.
@@ -130,6 +143,24 @@ The tool descriptions teach the agent this flow, but the short version:
 | `writ_join_tenant` | anyone | Join a tenant with an invite code; issues an API key, no key needed first |
 
 Try it with no key: `writ_sandbox` → `writ_check` with `verb="demo_write"`.
+
+## Frequently asked questions
+
+**How do I stop an MCP agent from doing something it should not?**
+Have it call `writ_check` before consequential writes. Policy answers
+`ALLOW`, `DENY`, or `STEP_UP`. A denied write never runs, and the refusal
+is recorded. To stop an agent entirely, `writ_revoke` makes every later
+check return `DENY` with no redeploy.
+
+**How is this different from my MCP client's tool permissions?**
+Client permissions control which tools the model can see and call. Writ
+controls whether a specific write, bound to a sponsor, target, and purpose,
+may proceed, and proves the decision later with a signed receipt.
+
+**Can I audit what my agent was authorized to do?**
+Yes. Every decision is a receipt in a hash-chained audit log.
+`writ_receipts` reads it, `writ_verify_receipts` verifies the chain, and
+`writ_explain_receipt` explains one decision in plain language.
 
 ## Source
 

@@ -6,8 +6,8 @@ Run the free Writ scanner on any repo with one command:
 npx writ-scan .
 ```
 
-It finds **ungated write sites** in your code — database writes, HTTP calls,
-filesystem writes, SDK calls (Stripe, Prisma, ...), child processes — and maps
+It finds **ungated write sites** in your code, database writes, HTTP calls,
+filesystem writes, SDK calls (Stripe, Prisma, ...), child processes, and maps
 each one to a Writ verb so you can gate it with an allow/deny policy. Local,
 deterministic, and free: it parses your code, makes no network calls, and needs
 no API key.
@@ -71,8 +71,8 @@ Debug the shim itself with `npx writ-scan --writ-shim-info`.
 
 ## Versioning
 
-`writ-scan` versions track `pywrit` releases one-to-one: `writ-scan@0.2.33`
-wraps `pywrit==0.2.33`.
+`writ-scan` versions track `pywrit` releases one-to-one: `writ-scan@0.2.35`
+wraps `pywrit==0.2.35`.
 
 ## Docs
 

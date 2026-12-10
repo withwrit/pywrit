@@ -5,6 +5,39 @@ client and `writ` CLI for [Writ](https://withwrit.com): an allow/deny gate that 
 in front of your agent's consequential writes (database, HTTP, files, email, queues,
 AWS) and records a hash-chained receipt for every decision.
 
+## Control what your AI agent is allowed to do
+
+Writ is agent authorization infrastructure. If you are looking for a way to
+control what an AI agent is allowed to do, to allow or deny an agent's tool
+calls before they execute, or to keep audit receipts for agent actions, that
+is the job Writ does:
+
+- **Allow, deny, or step up before execution.** Before a consequential write
+  (a database change, an HTTP call, a file write, an email, a payment), the
+  agent asks Writ. Policy answers `ALLOW`, `DENY`, or `STEP_UP` (a named
+  human sponsor must approve first). A denied write never runs.
+- **MCP server permissions.** `writ-mcp` exposes the gate to Claude, Cursor,
+  and any MCP-compatible agent as 29 tools, so an MCP client can check
+  permission before it acts instead of after.
+- **Audit receipts for every decision.** Allowed, denied, and stepped-up
+  actions each write a signed, hash-chained receipt to a tamper-evident
+  audit log. You can prove later what the agent was authorized to do, who
+  sponsored it, and what was refused.
+- **A kill switch.** One revoke call and every later check for that agent
+  returns `DENY`, everywhere, with no redeploy.
+- **Find the writes first.** `writ scan` finds the ungated write sites in
+  your agent's code, locally and free, so you know what to gate.
+
+Writ decides at the point of action, inside the write, bound to a named
+human sponsor, an agent, a verb, a target, and a purpose. It is not a
+prompt guardrail and not an observability tool: guardrails judge content,
+observability records what happened, and Writ decides whether this specific
+write may proceed before it runs.
+
+Pricing: 10,000 receipts per month free, no credit card, then $1 per 1,000
+receipts. Coverage: Python scan plus auto-instrumentation; TypeScript and
+JavaScript scan-only; Go scan-only.
+
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/avenuedadmin/pywrit)
 
 ![writ scan finds 4 write sites in a Python agent (0/4 gated); writ scan --apply inserts gates; a re-scan shows 4/4 gated](https://raw.githubusercontent.com/withwrit/pywrit/main/docs/assets/scan-python.gif)
@@ -139,7 +172,7 @@ optional extra (tree-sitter based):
     writ scan .
 
 Without the extra, the scanner prints a prominent warning block naming the
-unscanned TS/JS files and keeps going — Python scanning never needs it.
+unscanned TS/JS files and keeps going, Python scanning never needs it.
 
 Findings from non-product paths (docs/, scripts/, sandbox/, examples/,
 benchmark/, demo/, test-harness directories (ecosystem-tests/, e2e/,
@@ -157,7 +190,7 @@ and pull request; the JSON report (`--format json`) carries the same
 pointer under `github_app`.
 
 TS/JS is **scan-only**: findings are listed with verbs for your policy file,
-but `writ scan --apply` never rewrites TS/JS files — gate those by hand.
+but `writ scan --apply` never rewrites TS/JS files, gate those by hand.
 Covered patterns: `fetch`/`axios` writes, `fs` writes, SQL through knex-style
 clients, Prisma writes, JS SDK calls such as `stripe.refunds.create(...)`, and
 generated REST resource clients: `create` / `update` / `patch` / `remove`
@@ -215,11 +248,11 @@ Give any MCP-compatible agent point-of-action policy checks. `writ-mcp` is a
 [Model Context Protocol](https://modelcontextprotocol.io) server (stdio transport,
 built on the MCP Python SDK) that exposes the Writ gate as **29 MCP tools**:
 the agent calls `writ_check` before a consequential write and gets back `ALLOW`,
-`DENY`, or `STEP_UP` — with a tamper-evident, hash-chained audit receipt for
+`DENY`, or `STEP_UP`, with a tamper-evident, hash-chained audit receipt for
 every decision.
 
 ```bash
-uvx writ-mcp            # no install — runs on demand
+uvx writ-mcp            # no install, runs on demand
 # or
 pip install writ-mcp   # then run `writ-mcp`
 ```
@@ -238,7 +271,7 @@ pip install writ-mcp   # then run `writ-mcp`
 | `writ_policies` | List the tenant default plus every environment and principal override |
 | `writ_policy_env` | Read or set one environment's sparse policy override |
 | `writ_policy_principal` | Read or set one principal's sparse policy override |
-| `writ_sandbox` | Keyless 90-second demo grant — no API key needed |
+| `writ_sandbox` | Keyless 90-second demo grant, no API key needed |
 | `writ_github_installations` | List connected GitHub App installations |
 | `writ_github_set_threshold` | Set the check-run fail threshold per install |
 | `writ_github_toggle_pr_comments` | Enable/disable the PR-comment bot |
@@ -332,13 +365,13 @@ Sponsor-token commands (`revoke`, `reinstate`, `revoked`, `grant`) read
 
 Show that your agent's writes are gated by Writ. Two flavors:
 
-**Static** (works today, no API key) — same design, no live count:
+**Static** (works today, no API key), same design, no live count:
 
 ```md
 [![agent writes gated by Writ](https://cdn.jsdelivr.net/gh/withwrit/pywrit@main/badge/writ-gated.svg)](https://withwrit.com)
 ```
 
-**Dynamic** (live 30-day gated-write count from your audit log) — mint a badge
+**Dynamic** (live 30-day gated-write count from your audit log), mint a badge
 token, then embed the snippet the API returns:
 
 ```bash
@@ -351,13 +384,48 @@ curl -s https://api.withwrit.com/v1/badge/tokens \
 The dynamic endpoint is live: `POST /v1/badge/tokens` mints a token and returns the embed snippet. The static badge above still works with no key.
 
 See [`badge/`](badge/) for embed docs and the verification model (what the
-badge proves — and what it doesn't).
+badge proves, and what it doesn't).
 
 ## Docs
 
 Full docs: [docs.withwrit.com](https://docs.withwrit.com) ·
 Quickstart: [docs.withwrit.com/quickstart](https://docs.withwrit.com/quickstart) ·
 Site: [withwrit.com](https://withwrit.com)
+
+## Frequently asked questions
+
+**How do I control what my AI agent is allowed to do?**
+Put a policy gate in front of its writes. With Writ, the agent calls
+`writ_check` (or the Python client, or the CLI) before a consequential
+write and gets `ALLOW`, `DENY`, or `STEP_UP` back. Policy is set per verb,
+per environment, and per principal, and a denied write never executes.
+
+**How is this different from MCP tool permissions in my client?**
+Client-side tool permissions decide which tools the model may see or call.
+Writ decides whether a specific write, with a specific target and purpose,
+may proceed under a named human sponsor, and it records the decision as a
+signed receipt. The two layers compose: keep the client's permissions, and
+gate the writes that matter.
+
+**What is an audit receipt for an agent action?**
+Every Writ decision writes a receipt to a hash-chained audit log: sponsor,
+agent, verb, target, purpose, decision, and time. The chain can be verified
+(`writ verify-chain`), so a later reader can prove the log was not edited
+and see exactly what was allowed, denied, or approved by a human.
+
+**What happens when an agent goes wrong?**
+Revoke it. One call and every later check for that agent returns `DENY`
+immediately, everywhere, with no redeploy. The revocation itself is written
+to the audit log.
+
+**Which languages does the scanner cover?**
+Python: scan plus auto-instrumentation (`writ scan --apply` inserts the
+gates). TypeScript and JavaScript: scan-only. Go: scan-only. The MCP server
+works with any MCP-compatible client regardless of language.
+
+**What does it cost?**
+10,000 receipts per month free, no credit card. Above that, $1 per 1,000
+receipts. The scanner is local and free with no API key.
 
 ## License
 
