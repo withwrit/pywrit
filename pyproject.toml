@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pywrit"
-version = "0.2.34"
-description = "Python client + CLI for Writ — the gate before the write"
+version = "0.2.35"
+description = "Agent authorization for AI agents: allow, deny, or step up writes before they execute, with signed audit receipts. Python client, CLI, and scanner for Writ."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"
@@ -20,7 +20,7 @@ polyglot = [
     "tree-sitter-javascript>=0.23",
     "tree-sitter-go>=0.23",
 ]
-keywords = ["ai-agents", "policy", "audit-log", "guardrails"]
+keywords = ["ai-agents", "agent-authorization", "mcp", "model-context-protocol", "policy", "audit-log", "audit-receipts", "guardrails", "agent-security", "permissions"]
 
 [project.urls]
 Homepage = "https://withwrit.com"

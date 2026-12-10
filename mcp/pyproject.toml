@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "writ-mcp"
-version = "0.2.9"
-description = "Writ MCP server: point-of-action policy checks for AI agent writes (ALLOW/DENY/STEP_UP) with a tamper-evident audit log"
+version = "0.2.10"
+description = "Writ MCP server: control what AI agents are allowed to do. Allow, deny, or step up tool calls before execution, with signed audit receipts."
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.9"
@@ -14,7 +14,7 @@ dependencies = [
     "httpx>=0.27",
     "posthog>=8; python_version >= '3.10'",
 ]
-keywords = ["ai-agents", "mcp", "policy", "audit-log", "guardrails"]
+keywords = ["ai-agents", "agent-authorization", "mcp", "mcp-server", "model-context-protocol", "policy", "audit-log", "audit-receipts", "guardrails", "agent-security", "permissions"]
 
 [project.urls]
 Homepage = "https://withwrit.com"
