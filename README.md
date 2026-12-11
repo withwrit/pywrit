@@ -202,7 +202,7 @@ write HTTP method and return a chainable builder (the postgrest-js shape).
 Wrapped-client calls `this._client.post` / `put` / `patch` / `delete` (the
 Stainless generated-SDK shape; `.get` reads stay silent). Slack WebClient
 `bindApiCall` / `bindApiCallWithOptionalArgument` definitions binding a
-dotted method name whose tail is a write (read tails stay silent). Request-object dispatch `client.request` / `sg.API` calls whose first argument is a `{method, url}` object with a write method, an inline literal or a same-function local bound to one (the sendgrid-nodejs shape; `GET` and method-less objects stay silent). In-memory `Map` /
+dotted method name whose tail is a write (read tails stay silent). Request-object dispatch `client.request` / `sg.API` / `fetcher` calls (including the Fern fallback callee `(this._options.fetcher ?? core.fetcher)(...)`) whose first argument is a `{method, url}` object with a write method, an inline literal or a same-function local bound to one (the sendgrid-nodejs and Fern generated-SDK shapes; `GET`, method-less, and variable-method objects stay silent). In-memory `Map` /
 `Set` mutations are not database writes: a `.delete` / `.remove` / `.update`
 call on a receiver declared or constructed as a `Map` / `Set` in the same
 file stays silent, while calls on a real store client still fire.

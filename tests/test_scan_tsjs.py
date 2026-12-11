@@ -177,6 +177,37 @@ class FixtureRulesTest(unittest.TestCase):
             "request_object.confirm", "request_object.inline"})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_fetcher_dispatch_fixture_writes_and_verbs(self):
+        # The Fern fetcher fixture on its own: exactly the four write
+        # dispatches (receiver fetcher, bare fetcher, parenthesized
+        # fallback callee, local-bound request object), and zero sites
+        # for the GET, method-less, variable-method, and unbound
+        # negatives.
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            shutil.copy(str(FIXTURES / "fetcher-dispatch.ts"),
+                        str(root / "fetcher-dispatch.ts"))
+            policy = pathlib.Path(td) / "p.json"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = cli.scan_cmd(_args(root, policy))
+            out = buf.getvalue()
+            verbs = __import__("json").loads(policy.read_text())
+        self.assertEqual(code, 0)
+        self.assertIn("ts/js write sites: 4 in 4 function(s)", out)
+        self.assertEqual(_findings(out), {
+            ("fetcher-dispatch.ts", 10, "request-object-write"),
+            ("fetcher-dispatch.ts", 14, "request-object-write"),
+            ("fetcher-dispatch.ts", 20, "request-object-write"),
+            ("fetcher-dispatch.ts", 26, "request-object-write"),
+        })
+        self.assertIn("fetcher-dispatch.ts:20 [http] "
+                      "request-object-write registerDomain():", out)
+        self.assertEqual(set(verbs), {
+            "fetcher_dispatch.create", "fetcher_dispatch.update",
+            "fetcher_dispatch.bound"})
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_request_object_name_collector_scopes_by_function(self):
         # The collector keys bindings by enclosing function and keeps
         # them in source order with a write flag: a POST-bound name in
@@ -255,8 +286,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 18  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 41 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 19  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 45 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
@@ -269,7 +300,9 @@ class FixtureRulesTest(unittest.TestCase):
                   "slack.postMessage", "slack.postEphemeral",
                   "slack.deleteScheduledMessage", "slack.create",
                   "request_object.send", "request_object.batch",
-                  "request_object.confirm", "request_object.inline"):
+                  "request_object.confirm", "request_object.inline",
+                  "fetcher_dispatch.create", "fetcher_dispatch.update",
+                  "fetcher_dispatch.bound"):
             self.assertEqual(verbs.get(v), "require_grant", v)
         self.assertIn("nothing to instrument (ts/js findings are scan-only", out)
 

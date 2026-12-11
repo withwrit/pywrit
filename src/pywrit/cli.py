@@ -1616,7 +1616,13 @@ def _tsjs_classify(call, chain, f, func_name):
 # callee tail is `request` or `api` (client.request(request), sg.API(
 # request)) dispatches a {method, url} request object built elsewhere,
 # so the callee carries no write verb and the method lives in the
-# object. The call is a write site when the first argument resolves,
+# object. The family also covers the Fern generated-SDK convention
+# (plaid-node, square-node): a callee tail of `fetcher` with any
+# receiver or bare (core.fetcher({...}), fetcher({...})), and the
+# parenthesized fallback callee (`(this._options.fetcher ??
+# core.fetcher)({...})`, whose chain is ["?"] so the scan loop checks
+# the function node directly; the `||` variant counts too).
+# The call is a write site when the first argument resolves,
 # in this order, to a request object with a literal write method:
 # 1) an inline object literal with a write `method` pair (exactly
 #    the shape _tsjs_has_write_method already reads),
@@ -1635,7 +1641,7 @@ def _tsjs_classify(call, chain, f, func_name):
 # object) keeps its table rule, and only an unclaimed dispatch
 # lands here.
 _TSJS_REQUEST_OBJECT_WRITE = ("request-object-write", "http")
-_TSJS_REQUEST_OBJECT_DISPATCH = {"request", "api"}
+_TSJS_REQUEST_OBJECT_DISPATCH = {"request", "api", "fetcher"}
 _TSJS_EMPTY_REQUEST_TAIL = "emptyrequest"
 
 
@@ -1764,6 +1770,36 @@ def _tsjs_request_object_write(call, names, f):
     args = _tsjs_args(call)
     return bool(args) and args[0].type == "identifier" and \
         f.text(args[0]).lower() in names
+
+
+def _tsjs_fetcher_dispatch_callee(node, f):
+    """True when the call's function node is the Fern fetcher dispatch
+    callee: a parenthesized `(A ?? B)(...)` / `(A || B)(...)` fallback
+    callee where either operand's chain tail is exactly `fetcher`
+    (`(this._options.fetcher ?? core.fetcher)({...})`, the square-node
+    shape). The chain of this shape is ["?"] (the parenthesized
+    expression unwraps to a binary_expression, which is no callee), so
+    the scan loop cannot see it; this check reads the function node
+    directly. Deliberately narrow: only an operand tail of exactly
+    `fetcher` qualifies, never a general binary-callee rule, so a
+    `(a.write ?? b.read)(...)` fallback stays silent."""
+    while node is not None and node.type in _TSJS_UNWRAP:
+        kids = node.named_children
+        node = kids[-1] if node.type == "await_expression" and kids \
+            else (kids[0] if kids else None)
+    if node is None or node.type != "binary_expression":
+        return False
+    op = node.child_by_field_name("operator")
+    if op is None or f.text(op) not in ("??", "||"):
+        return False
+    for side in ("left", "right"):
+        operand = node.child_by_field_name(side)
+        chain = f.chain(operand)
+        tail = chain[-1][:-2] if chain and chain[-1].endswith("()") else \
+            (chain[-1] if chain else "")
+        if tail.lower() == "fetcher":
+            return True
+    return False
 
 
 # In-memory collection types: a receiver declared or constructed as one
@@ -1945,15 +1981,30 @@ def _tsjs_scan_source(src, filename, parser):
             sites.append((_WriteSite(filename, fkey[0], cls,
                                      node.start_point[0] + 1, hit[1], snippet),
                           hit[0], fkey))
-        elif len(chain) >= 2 and \
-                chain[-1] in _TSJS_REQUEST_OBJECT_DISPATCH:
+        elif (len(chain) >= 2 and
+              chain[-1] in _TSJS_REQUEST_OBJECT_DISPATCH) or \
+                chain == ["fetcher"] or \
+                (chain == ["?"] and
+                 _tsjs_fetcher_dispatch_callee(
+                     node.child_by_field_name("function"), f)):
             # Request-object dispatch family, only when no table rule
             # claimed the call: axios.request / https.request with a
             # write-method config object stay http-config-write, and a
             # generic client.request / sg.API dispatch of a request
-            # object lands here. The write method lives in the request
+            # object lands here. The fetcher arm adds the Fern
+            # generated-SDK dispatch: bare `fetcher` (a one-segment
+            # chain) and the parenthesized fallback callee (`(a ??
+            # b)(...)`, a ["?"] chain) with an operand tail of exactly
+            # `fetcher`; a receiver tail (`core.fetcher`) rides the
+            # dispatch set itself. The write
+            # method lives in the request
             # object, so the inference verb comes from the enclosing
             # function like any other call rule; one site per dispatch,
+            # and the fetcher plumbing goes with it: the core fetcher
+            # implementation itself never fires because its method pair
+            # is a variable (method: args.method), and neither does a
+            # bare fetchFn / fetch plumbing call (its callee tail is no
+            # dispatch name).
             # the builder line counts nothing. The name lookup is the
             # binding in effect at the call (per function, plus module
             # level): a GET-bound `request` in a sibling function, or
