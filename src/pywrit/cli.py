@@ -971,6 +971,26 @@ _TSJS_NON_PRODUCT_DIRS = {
                    "integration-tests", "test-harness", "test-harnesses",
                    "testProjects"},
 }
+def _non_product_segments(parts):
+    """Directory segments that count for non-product suppression.
+
+    A sandbox directory immediately below a resources/ directory
+    (.../resources/sandbox/...) is a generated-SDK API resource, not a
+    demo sandbox, so it never makes the file non-product. Evidence:
+    plaid-node cbac63d src/api/resources/sandbox/client/Client.ts holds
+    Plaid's sandbox resource endpoints (item creation, public token
+    creation) and on released 0.2.36 the whole-segment sandbox class hid
+    its 30 product write sites from the report. Those sandbox segments
+    are dropped here; a sandbox segment anywhere else (sandbox/client.js,
+    or the outer segment in sandbox/resources/sandbox/client.ts) still
+    matches the sandbox class, and every non-sandbox segment is passed
+    through untouched, so no other class changes behavior.
+    """
+    return {seg for i, seg in enumerate(parts)
+            if not (seg == "sandbox" and i > 0
+                    and parts[i - 1] == "resources")}
+
+
 _TSJS_BUILD_TOOL_FILE = _re.compile(
     r"^(gulpfile|gruntfile)(\.babel)?\.(js|mjs|cjs|ts)$"
     r"|^(webpack|rollup|vite|esbuild|tsup|snowpack|babel)\.config\.(js|mjs|cjs|ts)$"
@@ -995,10 +1015,13 @@ def _tsjs_non_product_class(path, root):
     files (tsd-style packages/web-api/test/types/methods/apps.test-d.ts
     in node-slack-sdk) match by .test-d.ts / .test-d.tsx filename
     suffix. Matching is never filename substring, so a product file
-    like lib/test-d-helper.ts stays reported.
+    like lib/test-d-helper.ts stays reported. One exception: a sandbox
+    segment directly below resources/ (.../resources/sandbox/...) is a
+    generated-SDK API resource (see _non_product_segments), so it does
+    not match the sandbox class.
     """
     rel = path.relative_to(root)
-    segs = set(rel.parts[:-1])
+    segs = _non_product_segments(rel.parts[:-1])
     for cls, names in _TSJS_NON_PRODUCT_DIRS.items():
         if segs & names:
             return cls
@@ -2095,10 +2118,13 @@ def _go_non_product_class(path, root, src):
     deterministic order docs, scripts, examples, sandbox, benchmark,
     demo, testdata, generated: directory classes first in declaration
     order, then the generated marker last, so a marked file under
-    examples/ reports as examples.
+    examples/ reports as examples. One exception: a sandbox segment
+    directly below resources/ (.../resources/sandbox/...) is a
+    generated-SDK API resource (see _non_product_segments), so it does
+    not match the sandbox class.
     """
     rel = path.relative_to(root)
-    segs = set(rel.parts[:-1])
+    segs = _non_product_segments(rel.parts[:-1])
     for cls, names in _GO_NON_PRODUCT_DIRS.items():
         if segs & names:
             return cls

@@ -344,6 +344,13 @@ class NonProductClassTest(unittest.TestCase):
                 ("examples/demo.go", "examples"),
                 ("example/basic.go", "examples"),
                 ("sandbox/client.go", "sandbox"),
+                # plaid-node shape: a sandbox segment directly below
+                # resources/ is a generated-SDK API resource, not a
+                # demo sandbox, so it never suppresses
+                ("resources/sandbox/client/client.go", None),
+                # the outer sandbox segment still suppresses when a
+                # path carries both shapes
+                ("sandbox/resources/sandbox/client.go", "sandbox"),
                 ("benchmark/http.go", "benchmark"),
                 ("benchmarks/http.go", "benchmark"),
                 ("demo/app.go", "demo"),
