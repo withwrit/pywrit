@@ -708,6 +708,12 @@ class NonProductScanTest(unittest.TestCase):
             p = root / d
             p.mkdir(parents=True)
             (p / "tool.js").write_text(self.WRITE)
+        # plaid-node shape: a sandbox segment directly below resources/
+        # is a generated-SDK API resource, not a demo sandbox, so it
+        # stays reported while sandbox/tool.js above stays suppressed
+        p = root / "src" / "api" / "resources" / "sandbox" / "client"
+        p.mkdir(parents=True)
+        (p / "Client.ts").write_text(self.WRITE)
         (root / "gulpfile.js").write_text(self.WRITE)
         (root / "lib" / "benchmark-utils.ts").write_text(self.WRITE)
 
@@ -717,11 +723,11 @@ class NonProductScanTest(unittest.TestCase):
             root = pathlib.Path(td)
             self._layout(root)
             res = cli._tsjs_scan(root, [])
-            self.assertEqual(len(res["sites"]), 2)  # lib/core.js + benchmark-utils.ts
+            self.assertEqual(len(res["sites"]), 3)  # lib/core.js + benchmark-utils.ts + resources/sandbox Client.ts
             total = cli._tsjs_suppressed_total(res["suppressed"])
             self.assertEqual(total, 5)
             res2 = cli._tsjs_scan(root, [], include_non_product=True)
-            self.assertEqual(len(res2["sites"]), 7)
+            self.assertEqual(len(res2["sites"]), 8)
             self.assertEqual(res2["suppressed"], {})
 
     def test_path_class_units(self):
@@ -736,6 +742,13 @@ class NonProductScanTest(unittest.TestCase):
                                         root))
         self.assertIsNone(
             cli._tsjs_non_product_class(root / "lib" / "core.js", root))
+        # plaid-node cbac63d: resources/sandbox is an API resource
+        self.assertIsNone(cli._tsjs_non_product_class(
+            root / "src/api/resources/sandbox/client/Client.ts", root))
+        self.assertEqual(cli._tsjs_non_product_class(
+            root / "sandbox/client.js", root), "sandbox")
+        self.assertEqual(cli._tsjs_non_product_class(
+            root / "sandbox/resources/sandbox/client.ts", root), "sandbox")
         for rel in ("ecosystem-tests/cli.ts",
                     "packages/x/ecosystem-tests/harness.ts",
                     "e2e/checkout.ts", "packages/web/e2e/smoke.ts",
