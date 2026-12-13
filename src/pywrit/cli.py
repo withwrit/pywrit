@@ -1228,6 +1228,66 @@ def _tsjs_slack_property(node, f):
     return None, None
 
 
+# Endpoint-definition objects (notion-sdk-js shape): a variable
+# declarator whose value, after unwrapping an `as` / `satisfies`
+# wrapper, is an object literal carrying a literal write `method`
+# pair, a `path` pair, and at least two params pairs (pathParams /
+# queryParams / bodyParams / formDataParams). Generated SDKs define
+# their whole surface this way and dispatch through the definition
+# (`method: definition.method`), so no call site holds the literal;
+# the definition is the write site, exactly like the builder-write
+# and Slack families. A parallel corpus, not a _TSJS_RULES pattern:
+# there is no call. Node-based, so comments and JSDoc never fire.
+_TSJS_ENDPOINT_DEFINITION_WRITE = ("endpoint-definition-write", "http")
+_TSJS_ENDPOINT_PARAMS = {"pathParams", "queryParams", "bodyParams",
+                         "formDataParams"}
+
+
+def _tsjs_endpoint_definition_name(node, f):
+    """The declarator name when this variable_declarator binds an
+    endpoint-definition object with a literal write method, else
+    None. All three signals must hold on the direct declarator
+    value (unwrapping only an `as_expression` / `satisfies_expression`
+    wrapper): a `method` pair whose value is a string literal in the
+    write set, a `path` pair (any value), and at least two of the
+    params pairs. The negatives fall out of the signals: a `get`
+    definition is not a write method, a variable or member method
+    (`method: definition.method`, the dispatch shape) is not a
+    literal, a request object without the params keys belongs to
+    the request-object dispatch family and is not double-counted
+    here, and an object nested as a pair value or passed as a call
+    argument is never a direct declarator value."""
+    name = node.child_by_field_name("name")
+    if name is None or name.type != "identifier":
+        return None
+    value = node.child_by_field_name("value")
+    while value is not None and value.type in ("as_expression",
+                                               "satisfies_expression"):
+        kids = value.named_children
+        value = kids[0] if kids else None
+    if value is None or value.type != "object":
+        return None
+    write_method = False
+    has_path = False
+    params = set()
+    for pair in value.named_children:
+        if pair.type != "pair":
+            continue
+        k = pair.child_by_field_name("key")
+        key = (f.literal(k) or f.text(k)) if k is not None else ""
+        if key == "method":
+            lit = f.literal(pair.child_by_field_name("value"))
+            write_method = lit is not None and \
+                lit.lower() in _TSJS_WRITE_METHODS
+        elif key == "path":
+            has_path = True
+        elif key in _TSJS_ENDPOINT_PARAMS:
+            params.add(key)
+    if write_method and has_path and len(params) >= 2:
+        return f.text(name)
+    return None
+
+
 # (rule id, kind, callee patterns, condition). First match wins.
 # Patterns are dotted callee chains (after import aliasing and dropping a
 # leading `this`): `a|b` alternatives, `*` one segment, `**` any segments.
@@ -1926,6 +1986,7 @@ def _tsjs_scan_source(src, filename, parser):
     tree = parser.parse(src)
     aliases, calls, gated = {}, [], set()
     builder = []
+    definitions = []
     mapset = _tsjs_collect_mapset_names(tree.root_node, f)
     request_objects = _tsjs_collect_request_object_names(tree.root_node, f)
     stack = [(tree.root_node, ("", 0), "")]
@@ -1951,6 +2012,20 @@ def _tsjs_scan_source(src, filename, parser):
             _tsjs_record_import(node, f, aliases)
         elif t == "variable_declarator":
             _tsjs_record_require(node, f, aliases)
+            def_name = _tsjs_endpoint_definition_name(node, f)
+            if def_name is not None:
+                # Endpoint-definition object: the declarator name is
+                # the report function name and the declarator line
+                # is the definition line, so each definition counts
+                # as its own function. No explicit verb action: verb
+                # inference from the name does the work (createPage
+                # infers create, deleteBlock delete).
+                line = node.start_point[0] + 1
+                snippet = " ".join(f.text(node).split())[:100]
+                definitions.append((_WriteSite(
+                    filename, def_name, cls, line,
+                    _TSJS_ENDPOINT_DEFINITION_WRITE[1], snippet),
+                    _TSJS_ENDPOINT_DEFINITION_WRITE[0], (def_name, line)))
         elif t == "call_expression":
             calls.append((node, fkey, cls))
         stack.extend((c, fkey, cls) for c in reversed(node.children))
@@ -2043,6 +2118,7 @@ def _tsjs_scan_source(src, filename, parser):
                                          snippet),
                               _TSJS_REQUEST_OBJECT_WRITE[0], fkey))
     sites.extend(builder)
+    sites.extend(definitions)
     return sites, gated
 
 

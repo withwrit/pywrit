@@ -90,7 +90,8 @@ class FixtureRulesTest(unittest.TestCase):
         self.assertEqual(covered, {r[0] for r in cli._TSJS_RULES} |
                          {cli._TSJS_BUILDER_WRITE[0],
                           cli._TSJS_SLACK_BIND[0],
-                          cli._TSJS_REQUEST_OBJECT_WRITE[0]})
+                          cli._TSJS_REQUEST_OBJECT_WRITE[0],
+                          cli._TSJS_ENDPOINT_DEFINITION_WRITE[0]})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_negative_reads_not_flagged(self):
@@ -208,6 +209,46 @@ class FixtureRulesTest(unittest.TestCase):
             "fetcher_dispatch.bound"})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_endpoint_definition_fixture_writes_and_verbs(self):
+        # The endpoint-definition fixture on its own: exactly the three
+        # write definitions (post with `as const`, patch bare, delete
+        # with `satisfies`), each its own function with the verb
+        # inferred from the definition name, and zero sites for the
+        # get definition, the variable-method object, the request
+        # object without params keys, the inline dispatch argument,
+        # the nested pair value, and the one-params-pair object.
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            shutil.copy(str(FIXTURES / "endpoint-definition.ts"),
+                        str(root / "endpoint-definition.ts"))
+            policy = pathlib.Path(td) / "p.json"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = cli.scan_cmd(_args(root, policy))
+            out = buf.getvalue()
+            verbs = __import__("json").loads(policy.read_text())
+        self.assertEqual(code, 0)
+        self.assertIn("ts/js write sites: 3 in 3 function(s)", out)
+        self.assertEqual(_findings(out), {
+            ("endpoint-definition.ts", 8, "endpoint-definition-write"),
+            ("endpoint-definition.ts", 16, "endpoint-definition-write"),
+            ("endpoint-definition.ts", 24, "endpoint-definition-write"),
+        })
+        self.assertIn("endpoint-definition.ts:8 [http] "
+                      "endpoint-definition-write createPage():", out)
+        self.assertIn("endpoint-definition.ts:16 [http] "
+                      "endpoint-definition-write updatePage():", out)
+        self.assertIn("endpoint-definition.ts:24 [http] "
+                      "endpoint-definition-write deleteBlock():", out)
+        for v in ("endpoint_definition.create",
+                  "endpoint_definition.update",
+                  "endpoint_definition.delete"):
+            self.assertEqual(verbs.get(v), "require_grant", v)
+        self.assertEqual(set(verbs), {
+            "endpoint_definition.create", "endpoint_definition.update",
+            "endpoint_definition.delete"})
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_request_object_name_collector_scopes_by_function(self):
         # The collector keys bindings by enclosing function and keeps
         # them in source order with a write flag: a POST-bound name in
@@ -286,8 +327,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 19  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 45 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 20  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 48 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
@@ -302,7 +343,9 @@ class FixtureRulesTest(unittest.TestCase):
                   "request_object.send", "request_object.batch",
                   "request_object.confirm", "request_object.inline",
                   "fetcher_dispatch.create", "fetcher_dispatch.update",
-                  "fetcher_dispatch.bound"):
+                  "fetcher_dispatch.bound",
+                  "endpoint_definition.create", "endpoint_definition.update",
+                  "endpoint_definition.delete"):
             self.assertEqual(verbs.get(v), "require_grant", v)
         self.assertIn("nothing to instrument (ts/js findings are scan-only", out)
 
