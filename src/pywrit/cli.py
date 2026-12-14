@@ -1979,6 +1979,63 @@ def _tsjs_collect_mapset_names(root, f):
     return names
 
 
+# Product-named injected client field (resend-node shape): resource
+# classes store the HTTP client as a field named after the product
+# (private readonly resend: Resend) and dispatch through it
+# (this.resend.post<T>('/api-keys', payload)). The field name is no
+# HTTP hint, so http-client-write never fires, and the table chain
+# drops the leading `this`, so this is a parallel corpus next to the
+# request-object dispatch family, not a _TSJS_RULES pattern: the rule
+# reads the raw chain. Node-based, so comments and JSDoc never fire.
+# It fires only when no table rule claimed the call, so hint receivers
+# (this.client.post, this._client.post) keep http-client-write and
+# nothing double-counts.
+_TSJS_THIS_CLIENT_WRITE = ("this-client-write", "http")
+_TSJS_THIS_CLIENT_VERBS = frozenset(
+    _TSJS_HTTP_VERBS.split("|"))  # post put patch delete del
+# Route-registration receivers: this.router.post('/users', handler) and
+# its app/server/routes siblings register a route, they write nothing.
+_TSJS_THIS_CLIENT_ROUTE_PROPS = {"router", "app", "server", "routes"}
+_TSJS_HANDLER_TYPES = {"function_expression", "function",
+                       "arrow_function", "generator_function"}
+
+
+def _tsjs_this_client_write(call, raw, f):
+    """Write-site test for the product-named injected client field
+    family (the resend-node shape). The raw callee chain must be
+    exactly [this, <prop>, <verb>] with a write verb (post / put /
+    patch / delete / del), the prop must not be a route-registration
+    receiver (router / app / server / routes), the first argument must
+    be a string or template literal whose text contains a `/` (a path:
+    '/api-keys', `/api-keys/${id}`, `${inboxPath}/labels`), and the
+    second argument, when present, must not be a function or arrow
+    function (a handler argument means route registration). Type
+    arguments (post<T>(...)) are part of the shape but not required:
+    the chain never carries them, so the JS form fires too. The
+    negatives fall out of the signals: a get verb is no write verb, a
+    bare or route receiver is not [this, prop, verb], a path-less
+    string is a cache key (this.cache.delete('session-key')), a
+    variable url is no path literal, and a longer chain
+    (this.resend.emails.send(...)) is out of family."""
+    if len(raw) != 3 or raw[0] != "this" or raw[1] == "?" or \
+            raw[2] == "?":
+        return False
+    if raw[1].endswith("()"):
+        return False  # this.foo().post(...): a call, not a client field
+    if raw[2].lower() not in _TSJS_THIS_CLIENT_VERBS:
+        return False
+    # A quoted subscript prop (this['router']) is the same receiver.
+    if raw[1].strip("'\"`").lower() in _TSJS_THIS_CLIENT_ROUTE_PROPS:
+        return False
+    args = _tsjs_args(call)
+    if not args:
+        return False
+    path = f.literal(args[0])
+    if path is None or "/" not in path:
+        return False
+    return len(args) < 2 or args[1].type not in _TSJS_HANDLER_TYPES
+
+
 def _tsjs_scan_source(src, filename, parser):
     """Return (sites, gated) where sites = [(_WriteSite, rule_id)] and
     gated = {(func_name, func_line)}. Module-level writes use func ""."""
@@ -2117,6 +2174,24 @@ def _tsjs_scan_source(src, filename, parser):
                                          _TSJS_REQUEST_OBJECT_WRITE[1],
                                          snippet),
                               _TSJS_REQUEST_OBJECT_WRITE[0], fkey))
+        elif _tsjs_this_client_write(node, raw, f):
+            # Product-named injected client field, only when no table
+            # rule claimed the call (this.resend.post<T>('/api-keys',
+            # payload), the resend-node shape): the raw three-segment
+            # chain keeps the leading `this`, the verb must be a write,
+            # the prop must not be a route-registration receiver, the
+            # first argument must carry a path slash, and a handler
+            # second argument means route registration. The site rides
+            # the enclosing function like the request-object family:
+            # the function/class/line/snippet/fkey come from the same
+            # walk, and verb inference from the enclosing method does
+            # the work with no explicit verb action (create infers
+            # create, remove remove, send send).
+            snippet = " ".join(f.text(node).split())[:100]
+            sites.append((_WriteSite(filename, fkey[0], cls,
+                                     node.start_point[0] + 1,
+                                     _TSJS_THIS_CLIENT_WRITE[1], snippet),
+                          _TSJS_THIS_CLIENT_WRITE[0], fkey))
     sites.extend(builder)
     sites.extend(definitions)
     return sites, gated
