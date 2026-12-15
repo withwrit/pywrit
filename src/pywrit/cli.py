@@ -259,9 +259,10 @@ def _tier_for(site_kind, verb):
 _SKIP_DIRS = {"src", "app", "lib", "api", "v1", "v2", "server", "services",
               "models", "routes", "handlers", "controllers", "actions",
               "core", "common", "utils", "util", "pkg", "internal",
-              # Monorepo workspace containers: the domain is the module
-              # segment under them, never the layout name itself.
-              "packages", "apps"}
+              # Monorepo workspace containers and the OpenAPI Generator
+              # output root: the domain is the module segment under
+              # them, never the layout name itself.
+              "packages", "apps", "codegen"}
 _SKIP_FILES = {"__init__", "__main__", "main", "app", "index", "conftest",
                "setup"}
 _SKIP_DIR_NAMES = {".git", ".hg", ".svn", "__pycache__", ".venv", "venv",
@@ -2036,6 +2037,55 @@ def _tsjs_this_client_write(call, raw, f):
     return len(args) < 2 or args[1].type not in _TSJS_HANDLER_TYPES
 
 
+# OpenAPI Generator request-context construction (the
+# hubspot-api-nodejs shape): every operation in the generated SDK
+# builds a request context carrying the HTTP method as an enum
+# argument (`_config.baseServer.makeRequestContext(localVarPath,
+# HttpMethod.DELETE)`) and dispatches it through middleware, so the
+# method literal lives only in the `HttpMethod.<VERB>` argument and no
+# table rule fires. This is a parallel corpus next to the
+# this-client family, not a _TSJS_RULES pattern: the rule reads the
+# callee chain tail and the argument node. Node-based, so comments,
+# JSDoc, and string literals never fire. It fires only when no table
+# rule claimed the call, so nothing double-counts.
+_TSJS_REQUEST_CONTEXT_WRITE = ("request-context-write", "http")
+# The enum object and the write verbs it carries, exactly as the
+# generator spells them (GET and HEAD stay silent: they are reads).
+_TSJS_REQUEST_CONTEXT_ENUM = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _tsjs_request_context_write(call, raw, f):
+    """Write-site test for the OpenAPI Generator request-context
+    family (the hubspot-api-nodejs shape). The lowercased callee chain
+    tail is exactly `makerequestcontext` with any receiver
+    (`_config.baseServer.`, `server.`, or a bare
+    `makeRequestContext(...)`), and at least one argument is a member
+    expression of exactly `HttpMethod.POST`, `HttpMethod.PUT`,
+    `HttpMethod.PATCH`, or `HttpMethod.DELETE` (object identifier
+    exactly `HttpMethod`, property exactly the uppercase verb). The
+    argument is checked as a node, never text. The negatives fall out
+    of the signals: `HttpMethod.GET` is a read, a variable method
+    (`makeRequestContext(endpoint, httpMethod)`, the servers.ts
+    definition plumbing) and a string method (`'POST'`) are no enum
+    member, a wrong callee tail (`otherContext(...)`) and a wrong
+    enum object (`OtherMethod.POST`) never match, and a comment or
+    string mentioning the shape is not a node."""
+    if not raw or raw[-1].lower() != "makerequestcontext":
+        return False
+    for a in _tsjs_args(call):
+        if a.type != "member_expression":
+            continue
+        obj = a.child_by_field_name("object")
+        if obj is None or obj.type != "identifier" or \
+                f.text(obj) != "HttpMethod":
+            continue
+        prop = a.child_by_field_name("property")
+        if prop is not None and prop.type == "property_identifier" and \
+                f.text(prop) in _TSJS_REQUEST_CONTEXT_ENUM:
+            return True
+    return False
+
+
 def _tsjs_scan_source(src, filename, parser):
     """Return (sites, gated) where sites = [(_WriteSite, rule_id)] and
     gated = {(func_name, func_line)}. Module-level writes use func ""."""
@@ -2192,6 +2242,25 @@ def _tsjs_scan_source(src, filename, parser):
                                      node.start_point[0] + 1,
                                      _TSJS_THIS_CLIENT_WRITE[1], snippet),
                           _TSJS_THIS_CLIENT_WRITE[0], fkey))
+        elif _tsjs_request_context_write(node, raw, f):
+            # OpenAPI Generator request-context construction, only
+            # when no table rule claimed the call
+            # (`_config.baseServer.makeRequestContext(localVarPath,
+            # HttpMethod.DELETE)`, the hubspot-api-nodejs shape): the
+            # callee chain tail is exactly `makerequestcontext` with
+            # any receiver (bare included), and an argument is the
+            # `HttpMethod.<WRITE>` enum member. The site rides the
+            # enclosing function like the this-client family: the
+            # function/class/line/snippet/fkey come from the same
+            # walk, and verb inference from the enclosing method does
+            # the work with no explicit verb action (create infers
+            # create, archive archive, update update).
+            snippet = " ".join(f.text(node).split())[:100]
+            sites.append((_WriteSite(filename, fkey[0], cls,
+                                     node.start_point[0] + 1,
+                                     _TSJS_REQUEST_CONTEXT_WRITE[1],
+                                     snippet),
+                          _TSJS_REQUEST_CONTEXT_WRITE[0], fkey))
     sites.extend(builder)
     sites.extend(definitions)
     return sites, gated

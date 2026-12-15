@@ -92,7 +92,8 @@ class FixtureRulesTest(unittest.TestCase):
                           cli._TSJS_SLACK_BIND[0],
                           cli._TSJS_REQUEST_OBJECT_WRITE[0],
                           cli._TSJS_ENDPOINT_DEFINITION_WRITE[0],
-                          cli._TSJS_THIS_CLIENT_WRITE[0]})
+                          cli._TSJS_THIS_CLIENT_WRITE[0],
+                          cli._TSJS_REQUEST_CONTEXT_WRITE[0]})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_negative_reads_not_flagged(self):
@@ -294,6 +295,50 @@ class FixtureRulesTest(unittest.TestCase):
             "this_client_write.delete", "this_client_write.replace"})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_request_context_fixture_writes_and_verbs(self):
+        # The request-context fixture on its own: exactly the five
+        # write constructions (bare callee POST, .baseServer PATCH,
+        # server PUT, this.configuration.baseServer DELETE, and
+        # .baseServer PUT with a trailing argument), verb inferred
+        # from the enclosing
+        # method, and zero sites for the GET read, the variable method,
+        # the string method, the wrong callee tail, the wrong enum
+        # object, and the string mentioning the shape.
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            shutil.copy(str(FIXTURES / "request-context-write.ts"),
+                        str(root / "request-context-write.ts"))
+            policy = pathlib.Path(td) / "p.json"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = cli.scan_cmd(_args(root, policy))
+            out = buf.getvalue()
+            verbs = __import__("json").loads(policy.read_text())
+        self.assertEqual(code, 0)
+        self.assertIn("ts/js write sites: 5 in 5 function(s)", out)
+        self.assertEqual(_findings(out), {
+            ("request-context-write.ts", 33, "request-context-write"),
+            ("request-context-write.ts", 39, "request-context-write"),
+            ("request-context-write.ts", 44, "request-context-write"),
+            ("request-context-write.ts", 49, "request-context-write"),
+            ("request-context-write.ts", 55, "request-context-write"),
+        })
+        self.assertIn("request-context-write.ts:33 [http] "
+                      "request-context-write create():", out)
+        self.assertIn("request-context-write.ts:49 [http] "
+                      "request-context-write archive():", out)
+        self.assertIn("request-context-write.ts:55 [http] "
+                      "request-context-write upsert():", out)
+        for v in ("request_context_write.create",
+                  "request_context_write.update",
+                  "request_context_write.replace",
+                  "request_context_write.delete"):
+            self.assertEqual(verbs.get(v), "require_grant", v)
+        self.assertEqual(set(verbs), {
+            "request_context_write.create", "request_context_write.update",
+            "request_context_write.replace", "request_context_write.delete"})
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_request_object_name_collector_scopes_by_function(self):
         # The collector keys bindings by enclosing function and keeps
         # them in source order with a write flag: a POST-bound name in
@@ -372,8 +417,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 21  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 54 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 22  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 59 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
@@ -392,7 +437,11 @@ class FixtureRulesTest(unittest.TestCase):
                   "endpoint_definition.create", "endpoint_definition.update",
                   "endpoint_definition.delete",
                   "this_client_write.create", "this_client_write.update",
-                  "this_client_write.delete", "this_client_write.replace"):
+                  "this_client_write.delete", "this_client_write.replace",
+                  "request_context_write.create",
+                  "request_context_write.update",
+                  "request_context_write.replace",
+                  "request_context_write.delete"):
             self.assertEqual(verbs.get(v), "require_grant", v)
         self.assertIn("nothing to instrument (ts/js findings are scan-only", out)
 
