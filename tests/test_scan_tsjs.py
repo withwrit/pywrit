@@ -93,7 +93,8 @@ class FixtureRulesTest(unittest.TestCase):
                           cli._TSJS_REQUEST_OBJECT_WRITE[0],
                           cli._TSJS_ENDPOINT_DEFINITION_WRITE[0],
                           cli._TSJS_THIS_CLIENT_WRITE[0],
-                          cli._TSJS_REQUEST_CONTEXT_WRITE[0]})
+                          cli._TSJS_REQUEST_CONTEXT_WRITE[0],
+                          cli._TSJS_METHOD_DISPATCH_WRITE[0]})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_negative_reads_not_flagged(self):
@@ -339,6 +340,57 @@ class FixtureRulesTest(unittest.TestCase):
             "request_context_write.replace", "request_context_write.delete"})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_method_dispatch_fixture_writes_and_verbs(self):
+        # The method-dispatch fixture on its own: exactly the seven
+        # write dispatches (literal post/PATCH/delete/put/Delete on
+        # varied receivers incl. bare, the put/patch ternary variable,
+        # and a name reassigned from 'get' to 'delete'), verb inferred
+        # from the enclosing method, and zero sites for the 'get'
+        # literal, the mixed get/post variable, the mixed ternary, the
+        # unassigned variable, the wrong callee tail, the variable
+        # second argument, the slash-less second argument, and the
+        # string mentioning the shape.
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            shutil.copy(str(FIXTURES / "method-dispatch-write.ts"),
+                        str(root / "method-dispatch-write.ts"))
+            policy = pathlib.Path(td) / "p.json"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = cli.scan_cmd(_args(root, policy))
+            out = buf.getvalue()
+            verbs = __import__("json").loads(policy.read_text())
+        self.assertEqual(code, 0)
+        self.assertIn("ts/js write sites: 7 in 7 function(s)", out)
+        self.assertEqual(_findings(out), {
+            ("method-dispatch-write.ts", 30, "method-dispatch-write"),
+            ("method-dispatch-write.ts", 41, "method-dispatch-write"),
+            ("method-dispatch-write.ts", 53, "method-dispatch-write"),
+            ("method-dispatch-write.ts", 58, "method-dispatch-write"),
+            ("method-dispatch-write.ts", 69, "method-dispatch-write"),
+            ("method-dispatch-write.ts", 80, "method-dispatch-write"),
+            ("method-dispatch-write.ts", 93, "method-dispatch-write"),
+        })
+        self.assertIn("method-dispatch-write.ts:30 [http] "
+                      "method-dispatch-write createRecords():", out)
+        self.assertIn("method-dispatch-write.ts:53 [http] "
+                      "method-dispatch-write updateRecords():", out)
+        self.assertIn("method-dispatch-write.ts:58 [http] "
+                      "method-dispatch-write destroyRecords():", out)
+        for v in ("method_dispatch_write.create",
+                  "method_dispatch_write.replace",
+                  "method_dispatch_write.update",
+                  "method_dispatch_write.delete",
+                  "method_dispatch_write.import"):
+            self.assertEqual(verbs.get(v), "require_grant", v)
+        self.assertEqual(set(verbs), {
+            "method_dispatch_write.create",
+            "method_dispatch_write.replace",
+            "method_dispatch_write.update",
+            "method_dispatch_write.delete",
+            "method_dispatch_write.import"})
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_request_object_name_collector_scopes_by_function(self):
         # The collector keys bindings by enclosing function and keeps
         # them in source order with a write flag: a POST-bound name in
@@ -417,8 +469,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 22  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 59 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 23  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 66 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
@@ -441,7 +493,12 @@ class FixtureRulesTest(unittest.TestCase):
                   "request_context_write.create",
                   "request_context_write.update",
                   "request_context_write.replace",
-                  "request_context_write.delete"):
+                  "request_context_write.delete",
+                  "method_dispatch_write.create",
+                  "method_dispatch_write.replace",
+                  "method_dispatch_write.update",
+                  "method_dispatch_write.delete",
+                  "method_dispatch_write.import"):
             self.assertEqual(verbs.get(v), "require_grant", v)
         self.assertIn("nothing to instrument (ts/js findings are scan-only", out)
 
