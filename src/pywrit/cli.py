@@ -2086,6 +2086,169 @@ def _tsjs_request_context_write(call, raw, f):
     return False
 
 
+def _tsjs_method_literal_value(node, f):
+    """Write method of a direct declarator/assignment value, or None:
+    a string or template literal naming `post`, `put`, `patch`, or
+    `delete` (any case; a template literal stays as its cooked text),
+    or a ternary whose both arms are such literals (the Airtable
+    `isDestructiveUpdate ? 'put' : 'patch'` shape). Anything else is
+    None: a `get` literal, a mixed get/post ternary, a ternary with a
+    non-literal arm, an identifier, a member expression, a call. Every
+    binding is recorded, write or not, because the binding in effect at
+    a dispatch line is the latest one before it and a rebinding to any
+    non-write value (including a mixed ternary or a 'get' literal)
+    kills the name."""
+    lit = f.literal(node)
+    if lit is not None:
+        return lit.lower() if lit.lower() in _TSJS_WRITE_METHODS else None
+    if node is not None and node.type == "ternary_expression":
+        arms = []
+        for side in ("consequence", "alternative"):
+            arm = f.literal(node.child_by_field_name(side))
+            if arm is None or arm.lower() not in _TSJS_WRITE_METHODS:
+                return None
+            arms.append(arm.lower())
+        return arms[0]
+    return None
+
+
+def _tsjs_collect_method_const_names(root, f):
+    """Direct bindings of local names to method-string values, keyed
+    by enclosing function (the same fkey the scan walk uses: (name,
+    line), module level under ("", 0)). Each name maps to its bindings
+    in source order as (start byte, method-or-None) pairs, where the
+    method is _tsjs_method_literal_value of the bound value ('post' /
+    'put' / 'patch' / 'delete', else None). Two direct-binding shapes
+    only, same collector discipline as _tsjs_collect_request_object_names:
+    a var/let/const declarator with an identifier name, or a bare
+    assignment to an identifier. Latest assignment before the dispatch
+    wins, scoped to the enclosing function, never file-wide: a name
+    rebound from a write literal to a mixed ternary or a 'get' literal
+    (the Airtable listRecords / query.eachPage shape) goes silent at
+    the later dispatch. A value nested inside any expression is never
+    a binding, and a member assignment (`opts.method = 'post'`) binds
+    no plain name."""
+    names = {}
+    stack = [(root, ("", 0))]
+    while stack:
+        node, fkey = stack.pop()
+        if node.type in _TSJS_FUNC_TYPES:
+            name = _tsjs_func_name(node, f)
+            if name:
+                fkey = (name, node.start_point[0] + 1)
+        if node.type == "variable_declarator":
+            name = node.child_by_field_name("name")
+            if name is not None and name.type == "identifier":
+                names.setdefault(fkey, {}).setdefault(
+                    f.text(name).lower(), []).append((
+                        node.start_byte,
+                        _tsjs_method_literal_value(
+                            node.child_by_field_name("value"), f)))
+        elif node.type == "assignment_expression":
+            left = node.child_by_field_name("left")
+            if left is not None and left.type == "identifier":
+                names.setdefault(fkey, {}).setdefault(
+                    f.text(left).lower(), []).append((
+                        node.start_byte,
+                        _tsjs_method_literal_value(
+                            node.child_by_field_name("right"), f)))
+        stack.extend((c, fkey) for c in node.children)
+    for scope in names.values():
+        for bindings in scope.values():
+            bindings.sort()
+    return names
+
+
+def _tsjs_method_const_at(by_func, fkey, byte):
+    """Names whose binding in effect at `byte` is a write method
+    string: for each name, the latest direct binding before `byte` in
+    the call's function, or at module level when the function has no
+    binding of the name, must be a write method. A rebinding after a
+    write binding (a mixed ternary or a 'get' literal) silences later
+    dispatches of that name in the same scope."""
+    names = set()
+    func_scope = by_func.get(fkey, {})
+    module_scope = by_func.get(("", 0), {}) if fkey != ("", 0) else {}
+    for name in set(func_scope) | set(module_scope):
+        # The function's own binding of the name, when one precedes the
+        # dispatch, is the binding in effect; module level is only the
+        # fallback for a name the function never binds. A union of the
+        # two scopes would let a module write literal resurrect a name
+        # the function rebound to 'get'.
+        live = None
+        bound = False
+        for bbyte, method in func_scope.get(name, []):
+            if bbyte >= byte:
+                break
+            live, bound = method, True
+        if not bound:
+            for bbyte, method in module_scope.get(name, []):
+                if bbyte >= byte:
+                    break
+                live = method
+        if live:
+            names.add(name)
+    return names
+
+
+# Positional method dispatch (the airtable.js shape): the SDK write
+# surface dispatches positionally through `runAction` with the HTTP
+# method as the first argument (`this._base.runAction('post',
+# `/${this._urlEncodedNameOrId()}/`, {}, body, callback)`), so no call
+# verb and no config object ever fires. This is a parallel corpus next
+# to the request-context family, not a _TSJS_RULES pattern: the rule
+# reads the callee chain tail and the argument nodes. Node-based, so
+# comments, JSDoc, and string literals never fire. It fires only when
+# no table rule claimed the call, so nothing double-counts.
+_TSJS_METHOD_DISPATCH_WRITE = ("method-dispatch-write", "http")
+# The callee chain tails that dispatch positionally with the HTTP
+# method as the first argument (lowercased chain, any receiver).
+_TSJS_METHOD_DISPATCH_CALLEES = {"runaction", "makerequest",
+                                 "sendrequest", "apirequest",
+                                 "dispatchrequest"}
+
+
+def _tsjs_method_dispatch_write(call, raw, f, methods):
+    """Write-site test for the positional method dispatch family (the
+    airtable.js shape). The lowercased callee chain tail (as at the
+    call site) is one of runaction / makerequest / sendrequest /
+    apirequest / dispatchrequest with any receiver
+    (`this._base.runAction`, `this._table._base.runAction`, or a bare
+    `runAction(...)`); the first argument resolves to a write method,
+    either a string or template literal `post` / `put` / `patch` /
+    `delete` (any case) or an identifier whose latest preceding
+    assignment in the same function is in `methods` (the resolved set
+    from _tsjs_method_const_at for this call's position: a write
+    literal or a ternary whose both arms are write literals); and the
+    second argument is a string or template literal containing a `/`
+    (the path shape, checked as the node, never text). The negatives
+    fall out of the signals: a 'get' literal or a name whose latest
+    binding is a mixed get/post ternary or a 'get' literal is a read,
+    an unassigned variable is no signal, a wrong callee tail never
+    matches, a variable or member second argument is no path literal,
+    and a path-less string (`'records'`) has no slash. The plumbing
+    calls that pass the base object first (base.ts runAction and the
+    run_action.ts retry) fail the first-argument resolve, so they
+    stay silent."""
+    if not raw or raw[-1].lower() not in _TSJS_METHOD_DISPATCH_CALLEES:
+        return False
+    args = _tsjs_args(call)
+    if len(args) < 2:
+        return False
+    first = args[0]
+    lit = f.literal(first)
+    if lit is not None:
+        if lit.lower() not in _TSJS_WRITE_METHODS:
+            return False
+    elif first.type == "identifier":
+        if f.text(first).lower() not in methods:
+            return False
+    else:
+        return False
+    path = f.literal(args[1])
+    return path is not None and "/" in path
+
+
 def _tsjs_scan_source(src, filename, parser):
     """Return (sites, gated) where sites = [(_WriteSite, rule_id)] and
     gated = {(func_name, func_line)}. Module-level writes use func ""."""
@@ -2096,6 +2259,7 @@ def _tsjs_scan_source(src, filename, parser):
     definitions = []
     mapset = _tsjs_collect_mapset_names(tree.root_node, f)
     request_objects = _tsjs_collect_request_object_names(tree.root_node, f)
+    method_consts = _tsjs_collect_method_const_names(tree.root_node, f)
     stack = [(tree.root_node, ("", 0), "")]
     while stack:
         node, fkey, cls = stack.pop()
@@ -2261,6 +2425,31 @@ def _tsjs_scan_source(src, filename, parser):
                                      _TSJS_REQUEST_CONTEXT_WRITE[1],
                                      snippet),
                           _TSJS_REQUEST_CONTEXT_WRITE[0], fkey))
+        elif _tsjs_method_dispatch_write(
+                node, raw, f,
+                _tsjs_method_const_at(method_consts, fkey,
+                                      node.start_byte)):
+            # Positional method dispatch, only when no table rule
+            # claimed the call (`this._base.runAction('post',
+            # `/${this._urlEncodedNameOrId()}/`, {}, body, callback)`,
+            # the airtable.js shape): the lowercased callee chain tail
+            # is a dispatch name with any receiver, the method first
+            # argument is a write literal or a same-function name whose
+            # latest binding before the call is a write literal or an
+            # all-write ternary (the put/patch updateRecords shape),
+            # and the second argument is a path literal with a slash.
+            # The site rides the enclosing function like the
+            # request-context family: the function/class/line/snippet/
+            # fkey come from the same walk, and verb inference from the
+            # enclosing method does the work with no explicit verb
+            # action (createRecords infers create, updateRecords
+            # update, destroy delete).
+            snippet = " ".join(f.text(node).split())[:100]
+            sites.append((_WriteSite(filename, fkey[0], cls,
+                                     node.start_point[0] + 1,
+                                     _TSJS_METHOD_DISPATCH_WRITE[1],
+                                     snippet),
+                          _TSJS_METHOD_DISPATCH_WRITE[0], fkey))
     sites.extend(builder)
     sites.extend(definitions)
     return sites, gated
