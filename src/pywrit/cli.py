@@ -2249,6 +2249,61 @@ def _tsjs_method_dispatch_write(call, raw, f, methods):
     return path is not None and "/" in path
 
 
+# Path-object write verbs (the pusher-http-node shape): the SDK write
+# surface is a write-verb call on a receiver that is not http-hinted,
+# carrying the request as an options object whose `path` property
+# holds the URL (`pusher.post({ path: "/events", body: event })`), so
+# http-client-write needs a hint segment it never gets and no rule
+# reads the path object. This is a parallel corpus next to the
+# method-dispatch family, not a _TSJS_RULES pattern: the rule reads
+# the raw callee chain and the argument node. Node-based, so comments,
+# JSDoc, and string literals never fire. It fires only when no table
+# rule claimed the call, so hint receivers (client.post) keep
+# http-client-write and nothing double-counts.
+_TSJS_PATH_OBJECT_WRITE = ("path-object-write", "http")
+# The write verbs the path object can ride (lowercased tail). `get`
+# and `send` stay silent: a read verb with the same object shape is a
+# read, and a non-verb tail (the requests.send plumbing) is out of
+# family.
+_TSJS_PATH_OBJECT_VERBS = _TSJS_WRITE_METHODS  # post put patch delete
+
+
+def _tsjs_path_object_write(call, raw, f):
+    """Write-site test for the path-object write-verb family (the
+    pusher-http-node shape). The raw callee chain keeps at least two
+    segments (a member call: `pusher.post`, `this.post`,
+    `client.post` when no table rule claimed it; a bare `post(...)`
+    has no receiver and never fires), the tail lowercased is one of
+    post / put / patch / delete, and the first argument is an object
+    literal, checked as the node, carrying a `path` property whose
+    value is a string or template literal containing a `/`. The
+    negatives fall out of the signals: a get tail is a read, an
+    object without a `path` pair carries the body only, a slash-less
+    path value (`{ path: "events" }`) is no URL, a first argument
+    that is a string (`post("/events", body)`, a different shape) or
+    a variable (`post(options)`) is no object literal, a `send` tail
+    (the requests.send plumbing definition) is no write verb, and a
+    comment or string mentioning the shape is not a node."""
+    if len(raw) < 2:
+        return False  # bare post(...): no receiver, never a site
+    if raw[-1] == "?" or raw[-1].endswith("()"):
+        return False  # a call, not a verb property
+    if raw[-1].lower() not in _TSJS_PATH_OBJECT_VERBS:
+        return False
+    args = _tsjs_args(call)
+    if not args or args[0].type != "object":
+        return False
+    for pair in args[0].named_children:
+        if pair.type != "pair":
+            continue
+        key = pair.child_by_field_name("key")
+        name = f.literal(key) or (f.text(key) if key is not None else None)
+        if name == "path":
+            value = f.literal(pair.child_by_field_name("value"))
+            return value is not None and "/" in value
+    return False
+
+
 def _tsjs_scan_source(src, filename, parser):
     """Return (sites, gated) where sites = [(_WriteSite, rule_id)] and
     gated = {(func_name, func_line)}. Module-level writes use func ""."""
@@ -2450,6 +2505,29 @@ def _tsjs_scan_source(src, filename, parser):
                                      _TSJS_METHOD_DISPATCH_WRITE[1],
                                      snippet),
                           _TSJS_METHOD_DISPATCH_WRITE[0], fkey))
+        elif _tsjs_path_object_write(node, raw, f):
+            # Path-object write verbs, only when no table rule claimed
+            # the call (`pusher.post({ path: "/events", body: event })`,
+            # the pusher-http-node shape): the raw callee chain keeps a
+            # receiver plus a write-verb tail (post / put / patch /
+            # delete), and the first argument is an object literal
+            # carrying a `path` property whose string or template
+            # literal value holds a `/`. The site rides the enclosing
+            # function like the method-dispatch family: the
+            # function/class/line/snippet/fkey come from the same walk,
+            # and verb inference from the enclosing method does the
+            # work with no explicit verb action (trigger infers
+            # trigger, terminateUserConnections terminate). The definition plumbing
+            # never fires: Pusher.prototype.post passes a variable
+            # options object (no literal `path` pair) through a
+            # `requests.send` tail that is no write verb, and the `get`
+            # counterpart is a read verb.
+            snippet = " ".join(f.text(node).split())[:100]
+            sites.append((_WriteSite(filename, fkey[0], cls,
+                                     node.start_point[0] + 1,
+                                     _TSJS_PATH_OBJECT_WRITE[1],
+                                     snippet),
+                          _TSJS_PATH_OBJECT_WRITE[0], fkey))
     sites.extend(builder)
     sites.extend(definitions)
     return sites, gated

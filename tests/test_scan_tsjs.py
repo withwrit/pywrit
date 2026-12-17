@@ -94,7 +94,8 @@ class FixtureRulesTest(unittest.TestCase):
                           cli._TSJS_ENDPOINT_DEFINITION_WRITE[0],
                           cli._TSJS_THIS_CLIENT_WRITE[0],
                           cli._TSJS_REQUEST_CONTEXT_WRITE[0],
-                          cli._TSJS_METHOD_DISPATCH_WRITE[0]})
+                          cli._TSJS_METHOD_DISPATCH_WRITE[0],
+                          cli._TSJS_PATH_OBJECT_WRITE[0]})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_negative_reads_not_flagged(self):
@@ -391,6 +392,64 @@ class FixtureRulesTest(unittest.TestCase):
             "method_dispatch_write.import"})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_path_object_fixture_writes_and_verbs(self):
+        # The path-object fixture on its own: exactly the eight write
+        # verb calls carrying a path object (this/pusher/eventsApi/
+        # events receivers, post/put/patch/delete tails, string and
+        # template-literal paths), verb inferred from the enclosing
+        # method, plus the hint-receiver call claimed once by
+        # http-client-write, and zero sites for the get read, the
+        # path-less object, the slash-less path, the string first
+        # argument, the variable argument, the send tail, the bare
+        # post callee, the definition plumbing, and the string
+        # mentioning the shape.
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            shutil.copy(str(FIXTURES / "path-object-write.ts"),
+                        str(root / "path-object-write.ts"))
+            policy = pathlib.Path(td) / "p.json"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = cli.scan_cmd(_args(root, policy))
+            out = buf.getvalue()
+            verbs = __import__("json").loads(policy.read_text())
+        self.assertEqual(code, 0)
+        self.assertIn("ts/js write sites: 9 in 9 function(s)", out)
+        self.assertEqual(_findings(out), {
+            ("path-object-write.ts", 43, "path-object-write"),
+            ("path-object-write.ts", 47, "path-object-write"),
+            ("path-object-write.ts", 51, "path-object-write"),
+            ("path-object-write.ts", 55, "path-object-write"),
+            ("path-object-write.ts", 60, "path-object-write"),
+            ("path-object-write.ts", 66, "path-object-write"),
+            ("path-object-write.ts", 71, "path-object-write"),
+            ("path-object-write.ts", 76, "path-object-write"),
+            ("path-object-write.ts", 124, "http-client-write"),
+        })
+        self.assertIn("path-object-write.ts:43 [http] "
+                      "path-object-write trigger():", out)
+        self.assertIn("path-object-write.ts:51 [http] "
+                      "path-object-write patchChannel():", out)
+        self.assertIn("path-object-write.ts:60 [http] "
+                      "path-object-write terminateUserConnections():", out)
+        self.assertIn("path-object-write.ts:76 [http] "
+                      "path-object-write archiveEvent():", out)
+        for v in ("path_object_write.trigger",
+                  "path_object_write.update",
+                  "path_object_write.delete",
+                  "path_object_write.terminate",
+                  "path_object_write.create",
+                  "path_object_write.replace"):
+            self.assertEqual(verbs.get(v), "require_grant", v)
+        self.assertEqual(set(verbs), {
+            "path_object_write.trigger",
+            "path_object_write.update",
+            "path_object_write.delete",
+            "path_object_write.terminate",
+            "path_object_write.create",
+            "path_object_write.replace"})
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_request_object_name_collector_scopes_by_function(self):
         # The collector keys bindings by enclosing function and keeps
         # them in source order with a write flag: a POST-bound name in
@@ -469,8 +528,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 23  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 66 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 24  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 75 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
@@ -498,7 +557,11 @@ class FixtureRulesTest(unittest.TestCase):
                   "method_dispatch_write.replace",
                   "method_dispatch_write.update",
                   "method_dispatch_write.delete",
-                  "method_dispatch_write.import"):
+                  "method_dispatch_write.import",
+                  "path_object_write.trigger", "path_object_write.update",
+                  "path_object_write.delete", "path_object_write.terminate",
+                  "path_object_write.create",
+                  "path_object_write.replace"):
             self.assertEqual(verbs.get(v), "require_grant", v)
         self.assertIn("nothing to instrument (ts/js findings are scan-only", out)
 
