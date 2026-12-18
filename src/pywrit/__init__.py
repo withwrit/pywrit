@@ -27,7 +27,7 @@ from .errors import (
     WritError,
 )
 
-__version__ = "0.2.42"
+__version__ = "0.2.43"
 
 __all__ = [
     "WritClient",
