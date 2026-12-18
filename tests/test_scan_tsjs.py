@@ -95,7 +95,8 @@ class FixtureRulesTest(unittest.TestCase):
                           cli._TSJS_THIS_CLIENT_WRITE[0],
                           cli._TSJS_REQUEST_CONTEXT_WRITE[0],
                           cli._TSJS_METHOD_DISPATCH_WRITE[0],
-                          cli._TSJS_PATH_OBJECT_WRITE[0]})
+                          cli._TSJS_PATH_OBJECT_WRITE[0],
+                          cli._TSJS_SCOPED_ROUTE_WRITE[0]})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_negative_reads_not_flagged(self):
@@ -450,6 +451,62 @@ class FixtureRulesTest(unittest.TestCase):
             "path_object_write.replace"})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_scoped_route_fixture_writes_and_verbs(self):
+        # The scoped-route fixture on its own: exactly the seven write
+        # dispatches (rpc/write on this and client receivers with
+        # string and template route paths, upload with a write scope
+        # and with a read scope, modify, delete, and permanent_delete
+        # scopes), verb inferred from the enclosing route name, and
+        # zero sites for the read, list, member, and openid scope
+        # suffixes, the download style with a write scope, the null
+        # scope with rpc style, fewer than six arguments, the
+        # slash-less, variable, and member route arguments, the
+        # variable and unknown styles, the variable scope, the bare
+        # request callee, the wrong dispatch tail, and the string
+        # mentioning the shape.
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            shutil.copy(str(FIXTURES / "scoped-route-write.ts"),
+                        str(root / "scoped-route-write.ts"))
+            policy = pathlib.Path(td) / "p.json"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = cli.scan_cmd(_args(root, policy))
+            out = buf.getvalue()
+            verbs = __import__("json").loads(policy.read_text())
+        self.assertEqual(code, 0)
+        self.assertIn("ts/js write sites: 7 in 7 function(s)", out)
+        self.assertEqual(_findings(out), {
+            ("scoped-route-write.ts", 28, "scoped-route-write"),
+            ("scoped-route-write.ts", 33, "scoped-route-write"),
+            ("scoped-route-write.ts", 37, "scoped-route-write"),
+            ("scoped-route-write.ts", 42, "scoped-route-write"),
+            ("scoped-route-write.ts", 47, "scoped-route-write"),
+            ("scoped-route-write.ts", 51, "scoped-route-write"),
+            ("scoped-route-write.ts", 55, "scoped-route-write"),
+        })
+        self.assertIn("scoped-route-write.ts:28 [http] "
+                      "scoped-route-write filesDeleteV2():", out)
+        self.assertIn("scoped-route-write.ts:37 [http] "
+                      "scoped-route-write uploadFile():", out)
+        self.assertIn("scoped-route-write.ts:47 [http] "
+                      "scoped-route-write updateMember():", out)
+        self.assertIn("scoped-route-write.ts:55 [http] "
+                      "scoped-route-write purgeFile():", out)
+        for v in ("scoped_route_write.files",
+                  "scoped_route_write.create",
+                  "scoped_route_write.upload",
+                  "scoped_route_write.update",
+                  "scoped_route_write.delete"):
+            self.assertEqual(verbs.get(v), "require_grant", v)
+        self.assertEqual(set(verbs), {
+            "scoped_route_write.files",
+            "scoped_route_write.create",
+            "scoped_route_write.upload",
+            "scoped_route_write.update",
+            "scoped_route_write.delete"})
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_request_object_name_collector_scopes_by_function(self):
         # The collector keys bindings by enclosing function and keeps
         # them in source order with a write flag: a POST-bound name in
@@ -528,8 +585,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 24  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 75 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 25  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 82 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
@@ -561,7 +618,12 @@ class FixtureRulesTest(unittest.TestCase):
                   "path_object_write.trigger", "path_object_write.update",
                   "path_object_write.delete", "path_object_write.terminate",
                   "path_object_write.create",
-                  "path_object_write.replace"):
+                  "path_object_write.replace",
+                  "scoped_route_write.files",
+                  "scoped_route_write.create",
+                  "scoped_route_write.upload",
+                  "scoped_route_write.update",
+                  "scoped_route_write.delete"):
             self.assertEqual(verbs.get(v), "require_grant", v)
         self.assertIn("nothing to instrument (ts/js findings are scan-only", out)
 
