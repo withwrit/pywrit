@@ -2304,6 +2304,73 @@ def _tsjs_path_object_write(call, raw, f):
     return False
 
 
+# Scoped-route dispatch writes (the dropbox-sdk-js shape): the SDK
+# write surface is generated routes dispatching positionally through
+# `this.request('files/delete_v2', arg, 'user', 'api', 'rpc',
+# 'files.content.write', options)`, so the callee carries no write
+# verb, no config object, and no method literal; every style is a
+# POST underneath and the style and scope literals are the only
+# write signal. This is a parallel corpus next to the path-object
+# family, not a _TSJS_RULES pattern: the rule reads the raw callee
+# chain and the argument nodes. Node-based, so comments, JSDoc, and
+# string literals never fire. It fires only when no table rule
+# claimed the call, so nothing double-counts, and its elif arm sits
+# before the request-object dispatch arm, which already matches the
+# `request` tail and would swallow the call before failing its
+# object test. The two families are disjoint by construction
+# (scoped-route needs a string first argument, request-object needs
+# an object), so the ordering changes no existing result.
+_TSJS_SCOPED_ROUTE_WRITE = ("scoped-route-write", "http")
+# The dispatch styles that can carry a write (argument 4). `download`
+# never fires, even with a write scope.
+_TSJS_SCOPED_ROUTE_STYLES = {"rpc", "upload"}
+# The scope suffixes that prove a write (final dot segment of
+# argument 5). Read, list, member, and openid suffixes stay silent,
+# and a null scope with rpc style stays silent too: that shape (the
+# `auth/token/revoke` route) is a real write the signal cannot prove.
+_TSJS_SCOPED_ROUTE_WRITE_SCOPES = {"write", "modify", "delete",
+                                   "permanent_delete"}
+
+
+def _tsjs_scoped_route_write(call, raw, f):
+    """Write-site test for the scoped-route dispatch family (the
+    dropbox-sdk-js shape). The raw callee chain keeps at least two
+    segments (a member call: `this.request`, `client.request`,
+    `this.client.request`; a bare `request(...)` has no receiver and
+    never fires) with a tail lowercased exactly `request`, the call
+    carries at least six arguments, argument 0 is a string or
+    template literal containing a `/` (the route path), argument 4
+    is a string literal `rpc` or `upload` (the style), and either
+    argument 5 is a string literal whose final dot segment is
+    `write`, `modify`, `delete`, or `permanent_delete` (the scope)
+    or argument 4 is `upload` (an upload is a write whatever the
+    scope says). The negatives fall out of the signals: a read,
+    list, member, or openid scope suffix is no write scope, a
+    `download` style never fires even with a write scope, a null
+    scope with rpc style proves nothing, fewer than six arguments
+    is no dispatch, a slash-less, variable, or member argument 0 is
+    no route literal, a variable or unknown style literal (`stream`)
+    is no style, a variable scope is no scope literal, a wrong tail
+    (`this.dispatch(...)`) never matches, and a comment or string
+    mentioning the shape is not a node."""
+    if len(raw) < 2 or raw[-1].lower() != "request":
+        return False
+    args = _tsjs_args(call)
+    if len(args) < 6:
+        return False
+    path = f.literal(args[0])
+    if path is None or "/" not in path:
+        return False
+    style = f.literal(args[4]) if args[4].type == "string" else None
+    if style not in _TSJS_SCOPED_ROUTE_STYLES:
+        return False
+    if style == "upload":
+        return True
+    scope = f.literal(args[5]) if args[5].type == "string" else None
+    return scope is not None and \
+        scope.rpartition(".")[2] in _TSJS_SCOPED_ROUTE_WRITE_SCOPES
+
+
 def _tsjs_scan_source(src, filename, parser):
     """Return (sites, gated) where sites = [(_WriteSite, rule_id)] and
     gated = {(func_name, func_line)}. Module-level writes use func ""."""
@@ -2405,6 +2472,30 @@ def _tsjs_scan_source(src, filename, parser):
             sites.append((_WriteSite(filename, fkey[0], cls,
                                      node.start_point[0] + 1, hit[1], snippet),
                           hit[0], fkey))
+        elif _tsjs_scoped_route_write(node, raw, f):
+            # Scoped-route dispatch writes, only when no table rule
+            # claimed the call (`this.request('files/delete_v2', arg,
+            # 'user', 'api', 'rpc', 'files.content.write', options)`,
+            # the dropbox-sdk-js shape): a member call with a
+            # `request` tail, a route-path literal first, an `rpc` or
+            # `upload` style literal at argument 4, and a write scope
+            # suffix at argument 5 (an upload fires whatever the
+            # scope says). This arm sits BEFORE the request-object
+            # dispatch arm below, which already matches the `request`
+            # tail and would swallow the call before failing its
+            # object test; the families are disjoint (string first
+            # argument here, object there), so no existing result
+            # moves. The site rides the enclosing function like the
+            # path-object family: the function/class/line/snippet/
+            # fkey come from the same walk, and verb inference from
+            # the enclosing route name does the work with no explicit
+            # verb action.
+            snippet = " ".join(f.text(node).split())[:100]
+            sites.append((_WriteSite(filename, fkey[0], cls,
+                                     node.start_point[0] + 1,
+                                     _TSJS_SCOPED_ROUTE_WRITE[1],
+                                     snippet),
+                          _TSJS_SCOPED_ROUTE_WRITE[0], fkey))
         elif (len(chain) >= 2 and
               chain[-1] in _TSJS_REQUEST_OBJECT_DISPATCH) or \
                 chain == ["fetcher"] or \
