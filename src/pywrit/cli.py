@@ -2371,6 +2371,56 @@ def _tsjs_scoped_route_write(call, raw, f):
         scope.rpartition(".")[2] in _TSJS_SCOPED_ROUTE_WRITE_SCOPES
 
 
+# Path-first callApi dispatch writes (the node-asana shape): the SDK
+# write surface is generated Api classes dispatching path-first
+# through the shared client (`this.apiClient.callApi(
+# '/tasks/{task_gid}/addDependencies', 'POST', pathParams, ...)`), so
+# the callee carries no write verb, no config object, and no dispatch
+# tail, and the route path and the method literal are the only write
+# signal. This is the swagger-codegen / OpenAPI Generator javascript
+# client shape: callApi(path, httpMethod, ...), path first, method
+# second. The method-dispatch family reads the reverse order (method
+# first, path second) on a different callee set, so nothing already
+# fires here. This is a parallel corpus next to the scoped-route
+# family, not a _TSJS_RULES pattern: the rule reads the raw callee
+# chain and the argument nodes. Node-based, so comments, JSDoc, and
+# string literals never fire. It fires only when no table rule
+# claimed the call, so nothing double-counts.
+_TSJS_CALL_API_WRITE = ("call-api-write", "http")
+
+
+def _tsjs_call_api_write(call, raw, f):
+    """Write-site test for the path-first callApi dispatch family
+    (the node-asana shape). The raw callee chain keeps at least two
+    segments (a member call: `this.apiClient.callApi`; a bare
+    `callApi(...)` has no receiver and never fires), the tail
+    lowercased is exactly `callapi`, the call carries at least two
+    arguments, argument 0 is a string or template literal containing
+    a `/` (the route path), and argument 1 is a string or template
+    literal whose lowercased value is one of post / put / patch /
+    delete (the write method, any case). The negatives fall out of
+    the signals: a GET method literal is a read, a bare callApi
+    callee has no receiver, a wrong tail (`this.apiClient.call(...)`
+    or `this.apiClient.makeRequest(...)`) never matches, a
+    slash-less, variable, or member argument 0 is no route literal,
+    a variable, member, or unknown literal (`'HEAD'`) argument 1 is
+    no write method, fewer than two arguments is no dispatch, a
+    reversed call (method first, path second) fails both argument
+    tests, and the plumbing definition `callApi(path, httpMethod,
+    ...)` is a method definition whose internal bare
+    `superagent(httpMethod, url)` call has no receiver."""
+    if len(raw) < 2 or raw[-1].lower() != "callapi":
+        return False
+    args = _tsjs_args(call)
+    if len(args) < 2:
+        return False
+    path = f.literal(args[0])
+    if path is None or "/" not in path:
+        return False
+    method = f.literal(args[1])
+    return method is not None and method.lower() in _TSJS_WRITE_METHODS
+
+
 def _tsjs_scan_source(src, filename, parser):
     """Return (sites, gated) where sites = [(_WriteSite, rule_id)] and
     gated = {(func_name, func_line)}. Module-level writes use func ""."""
@@ -2619,6 +2669,28 @@ def _tsjs_scan_source(src, filename, parser):
                                      _TSJS_PATH_OBJECT_WRITE[1],
                                      snippet),
                           _TSJS_PATH_OBJECT_WRITE[0], fkey))
+        elif _tsjs_call_api_write(node, raw, f):
+            # Path-first callApi dispatch writes, only when no table
+            # rule claimed the call (`this.apiClient.callApi(
+            # '/tasks/{task_gid}/addDependencies', 'POST', ...)`, the
+            # node-asana shape): a member call with a `callApi` tail,
+            # a route-path literal first, and a write method literal
+            # second. No table rule ever claims a `callapi` tail and
+            # no sibling family reads it (the method-dispatch family
+            # needs the method first on a different callee set), so
+            # the arm's position moves no existing result. The site
+            # rides the enclosing function like the scoped-route
+            # family: the function/class/line/snippet/fkey come from
+            # the same walk, and verb inference from the enclosing
+            # generated method does the work with no explicit verb
+            # action (addDependenciesForTaskWithHttpInfo infers add,
+            # createTaskWithHttpInfo create).
+            snippet = " ".join(f.text(node).split())[:100]
+            sites.append((_WriteSite(filename, fkey[0], cls,
+                                     node.start_point[0] + 1,
+                                     _TSJS_CALL_API_WRITE[1],
+                                     snippet),
+                          _TSJS_CALL_API_WRITE[0], fkey))
     sites.extend(builder)
     sites.extend(definitions)
     return sites, gated

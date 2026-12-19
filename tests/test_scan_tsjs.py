@@ -96,7 +96,8 @@ class FixtureRulesTest(unittest.TestCase):
                           cli._TSJS_REQUEST_CONTEXT_WRITE[0],
                           cli._TSJS_METHOD_DISPATCH_WRITE[0],
                           cli._TSJS_PATH_OBJECT_WRITE[0],
-                          cli._TSJS_SCOPED_ROUTE_WRITE[0]})
+                          cli._TSJS_SCOPED_ROUTE_WRITE[0],
+                          cli._TSJS_CALL_API_WRITE[0]})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_negative_reads_not_flagged(self):
@@ -507,6 +508,63 @@ class FixtureRulesTest(unittest.TestCase):
             "scoped_route_write.delete"})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_call_api_fixture_writes_and_verbs(self):
+        # The callApi fixture on its own: exactly the seven write
+        # dispatches (POST, PUT, PATCH, and DELETE method literals in
+        # upper and lower case, string and template route paths, on
+        # this.apiClient and client.apiClient receivers), verb
+        # inferred from the enclosing generated method (add and
+        # create report as create, patch and update as update), and
+        # zero sites for the GET read, the bare callApi callee, the
+        # wrong call and makeRequest tails, the slash-less, variable,
+        # and member route arguments, the variable, member, and
+        # unknown method arguments, fewer than two arguments, the
+        # reversed method-first order, the plumbing definition and
+        # its bare superagent call, and the string and comment
+        # mentioning the shape.
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            shutil.copy(str(FIXTURES / "call-api-write.ts"),
+                        str(root / "call-api-write.ts"))
+            policy = pathlib.Path(td) / "p.json"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = cli.scan_cmd(_args(root, policy))
+            out = buf.getvalue()
+            verbs = __import__("json").loads(policy.read_text())
+        self.assertEqual(code, 0)
+        self.assertIn("ts/js write sites: 7 in 7 function(s)", out)
+        self.assertEqual(_findings(out), {
+            ("call-api-write.ts", 40, "call-api-write"),
+            ("call-api-write.ts", 45, "call-api-write"),
+            ("call-api-write.ts", 49, "call-api-write"),
+            ("call-api-write.ts", 53, "call-api-write"),
+            ("call-api-write.ts", 57, "call-api-write"),
+            ("call-api-write.ts", 63, "call-api-write"),
+            ("call-api-write.ts", 67, "call-api-write"),
+        })
+        self.assertIn("call-api-write.ts:40 [http] "
+                      "call-api-write addDependenciesForTaskWithHttpInfo():",
+                      out)
+        self.assertIn("call-api-write.ts:45 [http] "
+                      "call-api-write createTaskWithHttpInfo():", out)
+        self.assertIn("call-api-write.ts:49 [http] "
+                      "call-api-write deleteTaskWithHttpInfo():", out)
+        self.assertIn("call-api-write.ts:67 [http] "
+                      "call-api-write replaceWorkspaceForTaskWithHttpInfo():",
+                      out)
+        for v in ("call_api_write.create",
+                  "call_api_write.delete",
+                  "call_api_write.update",
+                  "call_api_write.replace"):
+            self.assertEqual(verbs.get(v), "require_grant", v)
+        self.assertEqual(set(verbs), {
+            "call_api_write.create",
+            "call_api_write.delete",
+            "call_api_write.update",
+            "call_api_write.replace"})
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_request_object_name_collector_scopes_by_function(self):
         # The collector keys bindings by enclosing function and keeps
         # them in source order with a write flag: a POST-bound name in
@@ -585,8 +643,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 25  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 82 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 26  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 89 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
@@ -623,7 +681,11 @@ class FixtureRulesTest(unittest.TestCase):
                   "scoped_route_write.create",
                   "scoped_route_write.upload",
                   "scoped_route_write.update",
-                  "scoped_route_write.delete"):
+                  "scoped_route_write.delete",
+                  "call_api_write.create",
+                  "call_api_write.delete",
+                  "call_api_write.update",
+                  "call_api_write.replace"):
             self.assertEqual(verbs.get(v), "require_grant", v)
         self.assertIn("nothing to instrument (ts/js findings are scan-only", out)
 
