@@ -1289,6 +1289,74 @@ def _tsjs_endpoint_definition_name(node, f):
     return None
 
 
+# Endpoint-tuple arrays (chargebee-node shape): an array literal of
+# at least five elements where element 0 is an identifier-shaped
+# string literal (the action name), element 1 is exactly an uppercase
+# write method literal, element 2 is a slash-leading string literal
+# (the url prefix), element 3 is null or a slash-leading string
+# literal (the url suffix), and element 4 is a boolean literal (the
+# hasPathParameters flag). chargebee-node defines its entire API
+# surface as these tuples in resources/api_endpoints.ts and dispatches
+# on the tuple elements, so no call site holds the method literal;
+# the tuple definition is the write site, exactly like the
+# endpoint-definition family above (the object form). A parallel
+# corpus, not a _TSJS_RULES pattern: there is no call. Node-based, so
+# comments, JSDoc, and strings mentioning the shape never fire.
+_TSJS_ENDPOINT_TUPLE_WRITE = ("endpoint-tuple-write", "http")
+_TSJS_ENDPOINT_TUPLE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+_TSJS_ENDPOINT_TUPLE_ACTION = _re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*\Z")
+
+
+def _tsjs_endpoint_tuple_action(node, f):
+    """The action literal when this array node is an endpoint tuple
+    (the chargebee-node shape), else None. All signals are checked on
+    the array's named children: at least five elements; element 0 a
+    string literal matching the identifier shape
+    ([A-Za-z_$][A-Za-z0-9_$]*, the action name); element 1 a string
+    literal of exactly POST / PUT / PATCH / DELETE (uppercase only;
+    the tuple type is an uppercase method union, so a lowercase
+    `post` keeps generic test-data tuples silent); element 2 a
+    string literal starting with `/` (the url prefix); element 3
+    `null` or a string literal starting with `/` (the url suffix);
+    element 4 a boolean literal (the hasPathParameters flag). The
+    negatives fall out of the signals: a GET tuple is a read, a
+    lowercase or unknown (`'HEAD'`) or variable method is no write,
+    fewer than five elements is no tuple, a slash-less or
+    variable/member url prefix carries no route, a non-slash string,
+    number, or variable url suffix is no route tail, a non-boolean
+    element 4 (string, number, variable, object) is no flag, a
+    non-identifier or template action (`'create thing'`, `'/create'`)
+    is no name, and the `type EndpointTuple = [action: string, ...]`
+    declaration is a tuple_type node, never an array. Comments are filtered
+    before indexing: tree-sitter exposes them as named children,
+    but a comment is never an element."""
+    kids = [c for c in node.named_children if c.type != "comment"]
+    if len(kids) < 5:
+        return None
+
+    def literal(i):
+        if kids[i].type != "string":
+            return None
+        return f.literal(kids[i])
+
+    action = literal(0)
+    if action is None or not _TSJS_ENDPOINT_TUPLE_ACTION.match(action):
+        return None
+    method = literal(1)
+    if method not in _TSJS_ENDPOINT_TUPLE_METHODS:
+        return None
+    prefix = literal(2)
+    if prefix is None or not prefix.startswith("/"):
+        return None
+    suffix = literal(3)
+    if kids[3].type != "null" and \
+            (suffix is None or not suffix.startswith("/")):
+        return None
+    if kids[4].type not in ("true", "false"):
+        return None
+    return action
+
+
 # (rule id, kind, callee patterns, condition). First match wins.
 # Patterns are dotted callee chains (after import aliasing and dropping a
 # leading `this`): `a|b` alternatives, `*` one segment, `**` any segments.
@@ -2429,6 +2497,7 @@ def _tsjs_scan_source(src, filename, parser):
     aliases, calls, gated = {}, [], set()
     builder = []
     definitions = []
+    tuples = []
     mapset = _tsjs_collect_mapset_names(tree.root_node, f)
     request_objects = _tsjs_collect_request_object_names(tree.root_node, f)
     method_consts = _tsjs_collect_method_const_names(tree.root_node, f)
@@ -2469,6 +2538,22 @@ def _tsjs_scan_source(src, filename, parser):
                     filename, def_name, cls, line,
                     _TSJS_ENDPOINT_DEFINITION_WRITE[1], snippet),
                     _TSJS_ENDPOINT_DEFINITION_WRITE[0], (def_name, line)))
+        elif t == "array":
+            tuple_action = _tsjs_endpoint_tuple_action(node, f)
+            if tuple_action is not None:
+                # Endpoint tuple: the action literal is the report
+                # function name and the array start line is the
+                # definition line, so each tuple counts as its own
+                # function, mirroring the endpoint-definition family.
+                # No explicit verb action: verb inference from the
+                # action name does the work (create infers create,
+                # updateForCustomer update).
+                line = node.start_point[0] + 1
+                snippet = " ".join(f.text(node).split())[:100]
+                tuples.append((_WriteSite(
+                    filename, tuple_action, cls, line,
+                    _TSJS_ENDPOINT_TUPLE_WRITE[1], snippet),
+                    _TSJS_ENDPOINT_TUPLE_WRITE[0], (tuple_action, line)))
         elif t == "call_expression":
             calls.append((node, fkey, cls))
         stack.extend((c, fkey, cls) for c in reversed(node.children))
@@ -2693,6 +2778,7 @@ def _tsjs_scan_source(src, filename, parser):
                           _TSJS_CALL_API_WRITE[0], fkey))
     sites.extend(builder)
     sites.extend(definitions)
+    sites.extend(tuples)
     return sites, gated
 
 

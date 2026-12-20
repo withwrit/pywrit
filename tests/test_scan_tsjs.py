@@ -92,6 +92,7 @@ class FixtureRulesTest(unittest.TestCase):
                           cli._TSJS_SLACK_BIND[0],
                           cli._TSJS_REQUEST_OBJECT_WRITE[0],
                           cli._TSJS_ENDPOINT_DEFINITION_WRITE[0],
+                          cli._TSJS_ENDPOINT_TUPLE_WRITE[0],
                           cli._TSJS_THIS_CLIENT_WRITE[0],
                           cli._TSJS_REQUEST_CONTEXT_WRITE[0],
                           cli._TSJS_METHOD_DISPATCH_WRITE[0],
@@ -253,6 +254,52 @@ class FixtureRulesTest(unittest.TestCase):
         self.assertEqual(set(verbs), {
             "endpoint_definition.create", "endpoint_definition.update",
             "endpoint_definition.delete"})
+
+    @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
+    def test_endpoint_tuple_fixture_writes_and_verbs(self):
+        # The endpoint-tuple fixture on its own: exactly the four write
+        # tuples (POST, PUT, PATCH, DELETE; null and slash suffixes,
+        # true and false flags, multiline and one-line forms), each
+        # its own function with the verb inferred from the action
+        # literal, and zero sites for the GET and lowercase-method
+        # tuples, the short array, the template, variable, member,
+        # and unknown-method elements, the non-identifier actions,
+        # the slash-less and variable url elements, the non-boolean
+        # flags, the EndpointTuple type declaration, and the string
+        # mentioning the shape.
+        with tempfile.TemporaryDirectory() as td:
+            root = pathlib.Path(td)
+            shutil.copy(str(FIXTURES / "endpoint-tuple-write.ts"),
+                        str(root / "endpoint-tuple-write.ts"))
+            policy = pathlib.Path(td) / "p.json"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                code = cli.scan_cmd(_args(root, policy))
+            out = buf.getvalue()
+            verbs = __import__("json").loads(policy.read_text())
+        self.assertEqual(code, 0)
+        self.assertIn("ts/js write sites: 4 in 4 function(s)", out)
+        self.assertEqual(_findings(out), {
+            ("endpoint-tuple-write.ts", 20, "endpoint-tuple-write"),
+            ("endpoint-tuple-write.ts", 28, "endpoint-tuple-write"),
+            ("endpoint-tuple-write.ts", 35, "endpoint-tuple-write"),
+            ("endpoint-tuple-write.ts", 43, "endpoint-tuple-write"),
+        })
+        self.assertIn("endpoint-tuple-write.ts:20 [http] "
+                      "endpoint-tuple-write create():", out)
+        self.assertIn("endpoint-tuple-write.ts:28 [http] "
+                      "endpoint-tuple-write updateForCustomer():", out)
+        self.assertIn("endpoint-tuple-write.ts:35 [http] "
+                      "endpoint-tuple-write updateBillingInfo():", out)
+        self.assertIn("endpoint-tuple-write.ts:43 [http] "
+                      "endpoint-tuple-write delete():", out)
+        for v in ("endpoint_tuple_write.create",
+                  "endpoint_tuple_write.update",
+                  "endpoint_tuple_write.delete"):
+            self.assertEqual(verbs.get(v), "require_grant", v)
+        self.assertEqual(set(verbs), {
+            "endpoint_tuple_write.create", "endpoint_tuple_write.update",
+            "endpoint_tuple_write.delete"})
 
     @unittest.skipUnless(HAVE_EXTRA, "polyglot extra not installed")
     def test_this_client_fixture_writes_and_verbs(self):
@@ -643,8 +690,8 @@ class FixtureRulesTest(unittest.TestCase):
             verbs = __import__("json").loads(policy.read_text())
         self.assertEqual(code, 0)
         n = len(_expected())
-        self.assertIn("ts/js files scanned: 26  skipped: 0  (scan only, no --apply)", out)
-        self.assertIn("ts/js write sites: %d in 89 function(s)" % n, out)
+        self.assertIn("ts/js files scanned: 27  skipped: 0  (scan only, no --apply)", out)
+        self.assertIn("ts/js write sites: %d in 93 function(s)" % n, out)
         self.assertIn("ts/js gated: 1/%d" % n, out)  # gated.ts calls writCheck
         self.assertIn("    payments/refunds.service.ts:10 [sdk] stripe-write "
                       "issueRefund(): stripe.refunds.create({ charge: chargeId })", out)
@@ -662,6 +709,8 @@ class FixtureRulesTest(unittest.TestCase):
                   "fetcher_dispatch.bound",
                   "endpoint_definition.create", "endpoint_definition.update",
                   "endpoint_definition.delete",
+                  "endpoint_tuple_write.create", "endpoint_tuple_write.update",
+                  "endpoint_tuple_write.delete",
                   "this_client_write.create", "this_client_write.update",
                   "this_client_write.delete", "this_client_write.replace",
                   "request_context_write.create",
