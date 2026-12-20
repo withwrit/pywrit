@@ -71,8 +71,8 @@ Debug the shim itself with `npx writ-scan --writ-shim-info`.
 
 ## Versioning
 
-`writ-scan` versions track `pywrit` releases one-to-one: `writ-scan@0.2.43`
-wraps `pywrit==0.2.43`.
+`writ-scan` versions track `pywrit` releases one-to-one: `writ-scan@0.2.44`
+wraps `pywrit==0.2.44`.
 
 ## Docs
 
