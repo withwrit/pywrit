@@ -1,0 +1,24 @@
+{
+  "name": "writ",
+  "version": "0.2.10",
+  "description": "Authorization gate for AI agent actions: ALLOW, DENY, or STEP_UP before consequential writes, with signed tamper-evident audit receipts.",
+  "mcpServers": {
+    "writ": {
+      "command": "uvx",
+      "args": [
+        "writ-mcp"
+      ],
+      "env": {
+        "WRIT_API_KEY": "${WRIT_API_KEY}"
+      }
+    }
+  },
+  "settings": [
+    {
+      "name": "Writ API key",
+      "description": "Free API key from https://withwrit.com (10,000 receipts/month free)",
+      "envVar": "WRIT_API_KEY",
+      "sensitive": true
+    }
+  ]
+}
