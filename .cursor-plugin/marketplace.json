@@ -1,0 +1,18 @@
+{
+  "name": "writ",
+  "owner": {
+    "name": "Writ",
+    "email": "chad@withwrit.com"
+  },
+  "metadata": {
+    "description": "Gate consequential agent writes with Writ and record every decision in a hash-chained audit log.",
+    "version": "0.2.10"
+  },
+  "plugins": [
+    {
+      "name": "writ",
+      "source": "./plugins/cursor",
+      "description": "Gate consequential agent writes with Writ and record every decision in a hash-chained audit log."
+    }
+  ]
+}
