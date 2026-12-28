@@ -127,8 +127,8 @@ The tool descriptions teach the agent this flow, but the short version:
 | `writ_policy_principal` | agent | Read or set one principal's sparse override; `inherit` unsets a verb; tombstoned or disabled principals fail closed |
 | `writ_sandbox` | anyone | Free 90-second demo grant, no key needed |
 | `writ_github_installations` | admin | List connected GitHub App installations |
-| `writ_github_set_threshold` | admin | Set the check-run fail threshold per install |
-| `writ_github_toggle_pr_comments` | admin | Enable/disable the PR-comment bot |
+| `writ_github_set_threshold` | sponsor (human-only process) | Set the check-run fail threshold per install |
+| `writ_github_toggle_pr_comments` | sponsor (human-only process) | Enable/disable the PR-comment bot |
 | `writ_manifests` | agent | List repos with risk profiles or fetch one manifest |
 | `writ_scan` | anyone | Scan a local directory for consequential writes (Python, TS/JS, Go), no gate call and no API key. Prerequisite: the pywrit scanner installed in the same Python environment (`pip install "pywrit[polyglot]"`). Findings capped at `max_findings` (default 25) |
 | `writ_explain_receipt` | agent | Explain a receipt in plain language |
@@ -139,8 +139,8 @@ The tool descriptions teach the agent this flow, but the short version:
 | `writ_me` | admin | Who the API key belongs to: tenant, key email and plan, policy summary, monthly receipt usage |
 | `writ_badge_token` | agent | Mint a public README badge token |
 | `writ_badge_revoke` | agent | Revoke a badge token; its badge image URL 404s |
-| `writ_tenant_invite` | admin | Mint/rotate the tenant's one live team invite code (writ_inv_...) |
-| `writ_join_tenant` | anyone | Join a tenant with an invite code; issues an API key, no key needed first |
+| `writ_tenant_invite` | sponsor (human-only process) | Mint/rotate the tenant's one live team invite code (writ_inv_...) |
+| `writ_join_tenant` | sponsor (human-only process) | Join a tenant with an invite code; issues an API key, no key needed first |
 
 Try it with no key: `writ_sandbox` → `writ_check` with `verb="demo_write"`.
 
