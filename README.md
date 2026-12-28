@@ -355,7 +355,7 @@ writ check --key writ_... --sponsor acme --agent agent-7 \
 writ policy --key writ_... --set payments.refund require_grant
 writ revoke --sponsor acme --agent agent-7 --reason "runaway loop"   # kill switch (sponsor token)
 writ grant --sponsor acme --agent agent-7 --verb payments.refund \
-  --target ch_123 --purpose "approved refund"                        # STEP_UP approval (sponsor token)
+  --target ch_123 --purpose "approved refund" --principal prn_...                        # STEP_UP approval (sponsor token)
 ```
 
 Sponsor-token commands (`revoke`, `reinstate`, `revoked`, `grant`) read
