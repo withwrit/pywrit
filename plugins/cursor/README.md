@@ -116,10 +116,10 @@ The server exposes 29 tools:
 | --- | --- |
 | Check and verify | `writ_check`, `writ_verify_token` |
 | Gated execution | `writ_lease`, `writ_execute` |
-| Sponsor controls | `writ_grant`, `writ_revoke`, `writ_reinstate` |
+| Sponsor controls (human-only process, not agent tools) | `writ_grant`, `writ_revoke`, `writ_reinstate`, `writ_github_set_threshold`, `writ_github_toggle_pr_comments`, `writ_tenant_invite`, `writ_join_tenant` |
 | Receipts and policy | `writ_receipts`, `writ_verify_receipts`, `writ_policy`, `writ_policies`, `writ_policy_env`, `writ_policy_principal`, `writ_explain_receipt` |
 | Demo | `writ_sandbox` |
-| GitHub App | `writ_github_installations`, `writ_github_set_threshold`, `writ_github_toggle_pr_comments` |
+| GitHub App | `writ_github_installations` (threshold and PR-comment settings are sponsor controls above) |
 | Repository manifests | `writ_manifests` |
 | Local scan | `writ_scan` |
 | Tenant settings | `writ_tenant_notify` |
@@ -127,7 +127,6 @@ The server exposes 29 tools:
 | Keys | `writ_keys` |
 | Account | `writ_me` |
 | Badge | `writ_badge_token`, `writ_badge_revoke` |
-| Team invites | `writ_tenant_invite`, `writ_join_tenant` |
 
 Sponsor operations require separate sponsor authorization. The Writ dashboard
 and the [MCP server documentation](https://docs.withwrit.com/mcp-server) provide the
